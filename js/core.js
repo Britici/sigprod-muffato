@@ -85,7 +85,7 @@ let db = dbPadrao();
 const ROLES = {
   administracao: {
     label: 'Administração',
-    menus: ['dashboard','planejadas','executadas','abertura','inspecao', 'pcm', 'solicitacao','ativos','usuarios','manuais-senhas']
+    menus: ['dashboard','planejadas','executadas','abertura','inspecao', 'pcm', 'planos-pm', 'solicitacao','ativos','usuarios','manuais-senhas']
   },
   manutencao: {
     label: 'Manutenção',
@@ -100,6 +100,18 @@ const ROLES = {
     menus: ['dashboard','executadas','solicitacao']
   }
 };
+
+// PCM = Administração, ou Manutenção com Cargo exatamente "PCM" (sem acento/caixa/espaços). Só controla o menu: o servidor confere o Cargo de novo em toda ação.
+function ehPCM_(u) {
+  if (!u) return false;
+  if (u.tipo === 'administracao') return true;
+  return u.tipo === 'manutencao' && String(u.cargo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, '') === 'pcm';
+}
+// Menu liberado: está em ROLES do perfil, ou é Planos PM e o usuário é PCM.
+function podeMenu_(id) {
+  const ok = (CU && ROLES[CU.tipo] && ROLES[CU.tipo].menus) || [];
+  return ok.includes(id) || (id === 'planos-pm' && ehPCM_(CU));
+}
 
 let CU = null; // usuário logado
 let _pollTimer = null; // timer de atualização automática
@@ -143,7 +155,7 @@ function authAplicarResposta(json) {
 // API — comunicação com Google Sheets
 // ══════════════════════════════════════════════════════════════════════
 // GETs só de leitura: podem ser disparados em duplicidade (hedging) sem efeito colateral.
-const _GET_SEGURO = /^(ping|read\w*|planos_list|planos_get|previewPreventivas|inspAlertas)$/;
+const _GET_SEGURO = /^(ping|read\w*|planos_list|planos_get|previewPreventivas|inspAlertas|pmPlanosTela)$/;
 const GET_TIMEOUT_MS   = 20000; // por tentativa (cold start do Apps Script costuma levar 3–8s)
 const GET_HEDGE_MS     = 7000;  // sem resposta em 7s → dispara um 2º pedido em paralelo
 const GET_MAX_TENTATIVAS = 4;
