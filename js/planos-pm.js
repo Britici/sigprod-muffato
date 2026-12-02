@@ -100,6 +100,27 @@ function pmFiltrarMaquinas_(maquinas, idx, filtro) {
     return true;
   });
 }
+// Agrupa por Sistema mantendo a ordem do 1º item de cada grupo. Sistema vazio = grupo "" (a tela mostra "Sem sistema").
+// Usa Map: um Sistema chamado "constructor" ou "__proto__" não pode colidir com propriedades de objeto.
+function pmAgrupar_(lista) {
+  const mapa = new Map();
+  (lista || []).forEach(it => {
+    const s = String(it.Sistema == null ? '' : it.Sistema).replace(/\s+/g, ' ').trim(), k = pmNorm_(s);
+    if (!mapa.has(k)) mapa.set(k, { sistema: s, itens: [] });
+    mapa.get(k).itens.push(it);
+  });
+  return [...mapa.values()];
+}
+
+// Sistemas já usados (todas as grafias únicas por texto normalizado), em ordem alfabética: alimenta a lista de sugestões.
+function pmSistemas_(itens) {
+  const mapa = new Map();
+  (itens || []).forEach(it => {
+    const s = String(it.Sistema == null ? '' : it.Sistema).replace(/\s+/g, ' ').trim();
+    if (s && !mapa.has(pmNorm_(s))) mapa.set(pmNorm_(s), s);
+  });
+  return [...mapa.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
 // ═══ PM-FRONT-PURO:FIM ═══
 
 // ── Apoio de tela ───────────────────────────────────────────────────────────
@@ -436,6 +457,8 @@ function pmModeloModal_() {
         <div class="fg"><label>Disciplina</label><select id="pm-a-disc"><option value="Mecanico">Mecânico</option><option value="Eletrico">Elétrico</option></select></div>
         <div class="fg"><label>Frequência padrão</label><select id="pm-a-freq">${PM_FREQS.map(f => `<option value="${f}"${f === 'M' ? ' selected' : ''}>${PM_FREQ_NOME[f]} (${f})</option>`).join('')}</select></div>
       </div>
+      <div class="fg"><label>Sistema / conjunto (opcional, vale para todas as linhas)</label>
+        <input type="text" id="pm-a-sis" list="pm-dl-sis" maxlength="60" placeholder="ex.: Circuito Pneumático"><datalist id="pm-dl-sis">${pmSistemas_(PM.dados.itens).map(x => `<option value="${_esc(x)}">`).join('')}</datalist></div>
       <div class="fg"><label>Um item por linha (opcional: “T|texto” muda a frequência da linha)</label>
         <textarea id="pm-a-txt" rows="5" placeholder="Verificar correias&#10;T|Lubrificar rolamentos"></textarea></div>
       <button class="btn btn-sm btn-p" onclick="pmAdicionarItens_()">Adicionar como rascunho</button>
@@ -462,18 +485,20 @@ function pmModeloLista_() {
   document.getElementById('pm-m-resumo').textContent = `${md.ativos} item(ns) ativo(s): ${md.rasc} rascunho · ${md.rev} em revisão · ${md.aprov} aprovado(s)` + (md.inativos ? ` · ${md.inativos} inativo(s)` : '');
   if (!vis.length) { el.innerHTML = '<div style="padding:12px;color:var(--txt3)">Nenhum item. Use “Adicionar itens” ou “Copiar itens”.</div>'; return; }
   const ord = (a, b) => (Number(a.Ordem) || 1e9) - (Number(b.Ordem) || 1e9) || String(a.ID_Item).localeCompare(String(b.ID_Item));
+  const linhaItem = (it) => {
+    const st = pmStatus_(it.Status), ina = !pmAtivo_(it.Ativo);
+    return `<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--bord);${ina ? 'opacity:.5' : ''}">
+      <input type="checkbox" data-id="${_esc(it.ID_Item)}" ${sel.has(String(it.ID_Item)) ? 'checked' : ''} onchange="pmItemToggle_(this)" style="width:18px;height:18px;margin-top:3px">
+      <div style="flex:1;font-size:15px">${_esc(it.Descricao)}${ina ? ' <span class="badge b-pen">inativo</span>' : ''}</div>
+      <span class="badge b-pre" title="${PM_FREQ_NOME[it.Freq] || ''} · origem: ${_esc(it.Freq_Origem || 'Manual')}">${_esc(it.Freq)}</span>
+      <span class="badge ${PM_STATUS_CLS[st]}">${PM_STATUS_LBL[st]}</span>
+      <button class="btn btn-sm btn-gh" data-id="${_esc(it.ID_Item)}" onclick="pmEditarItem_(this.dataset.id)">✎</button></div>`;
+  };
   const grupo = (disc, rot) => {
     const L = vis.filter(it => String(it.Disciplina).trim() === disc).sort(ord);
     if (!L.length) return '';
-    return `<div style="font-size:13px;font-weight:700;color:var(--txt3);text-transform:uppercase;letter-spacing:1px;padding:8px 0 4px">${rot}</div>` + L.map(it => {
-      const st = pmStatus_(it.Status), ina = !pmAtivo_(it.Ativo);
-      return `<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--bord);${ina ? 'opacity:.5' : ''}">
-        <input type="checkbox" data-id="${_esc(it.ID_Item)}" ${sel.has(String(it.ID_Item)) ? 'checked' : ''} onchange="pmItemToggle_(this)" style="width:18px;height:18px;margin-top:3px">
-        <div style="flex:1;font-size:15px">${_esc(it.Descricao)}${ina ? ' <span class="badge b-pen">inativo</span>' : ''}</div>
-        <span class="badge b-pre" title="${PM_FREQ_NOME[it.Freq] || ''} · origem: ${_esc(it.Freq_Origem || 'Manual')}">${_esc(it.Freq)}</span>
-        <span class="badge ${PM_STATUS_CLS[st]}">${PM_STATUS_LBL[st]}</span>
-        <button class="btn btn-sm btn-gh" data-id="${_esc(it.ID_Item)}" onclick="pmEditarItem_(this.dataset.id)">✎</button></div>`;
-    }).join('');
+    return `<div style="font-size:13px;font-weight:700;color:var(--txt3);text-transform:uppercase;letter-spacing:1px;padding:8px 0 4px">${rot}</div>` +
+      pmAgrupar_(L).map(g => `<div style="font-size:14px;font-weight:600;color:var(--txt2);padding:8px 0 2px">${g.sistema ? _esc(g.sistema) : '<span style="font-weight:400;font-style:italic">Sem sistema</span>'}</div>` + g.itens.map(linhaItem).join('')).join('');
   };
   el.innerHTML = grupo('Mecanico', 'Mecânico') + grupo('Eletrico', 'Elétrico');
 }
@@ -496,12 +521,12 @@ async function pmMudarStatus_(para) {
 async function pmAdicionarItens_() {
   const linhas = pmParseLinhas_(document.getElementById('pm-a-txt').value, document.getElementById('pm-a-freq').value);
   if (!linhas.length) { pmToast_('Digite ao menos um item.', 'war'); return; }
-  const disc = document.getElementById('pm-a-disc').value;
-  const r = await pmChamar_({ action: 'pmItensLote', modelo: PM.modelo.nome, itens: linhas.map(l => ({ Disciplina: disc, Freq: l.Freq, Descricao: l.Descricao })) });
+  const disc = document.getElementById('pm-a-disc').value, sis = document.getElementById('pm-a-sis').value.replace(/\s+/g, ' ').trim();
+  const r = await pmChamar_({ action: 'pmItensLote', modelo: PM.modelo.nome, itens: linhas.map(l => ({ Disciplina: disc, Freq: l.Freq, Descricao: l.Descricao, Sistema: sis })) });
   if (!r || !r.ok) return;
   pmToast_(`${r.criados} item(ns) criado(s) como rascunho` + (r.pulados ? `; ${r.pulados} já existia(m).` : '.'));
   PM.modelo.nome = r.modelo; PM.modelo.key = pmNorm_(r.modelo);
-  document.getElementById('pm-a-txt').value = '';
+  document.getElementById('pm-a-txt').value = ''; // mantém o Sistema digitado: o próximo lote costuma ser do mesmo conjunto
   if (await pmRecarregar_()) { pmModeloLista_(); pmRender_(); }
 }
 
@@ -522,11 +547,12 @@ function pmEditarItem_(id) {
   const it = pmModeloAtual_().itens.find(x => String(x.ID_Item) === String(id)); if (!it) return;
   PM.itemEd = String(id);
   pmModal_('m-pm-item', 'Editar item', `
-    ${pmStatus_(it.Status) !== 'Rascunho' ? '<div style="font-size:14px;color:var(--org);margin-bottom:10px">Item já enviado/aprovado: mudar disciplina, frequência ou descrição volta o item para Rascunho.</div>' : ''}
+    ${pmStatus_(it.Status) !== 'Rascunho' ? '<div style="font-size:14px;color:var(--org);margin-bottom:10px">Item já enviado/aprovado: mudar disciplina, frequência ou descrição volta o item para Rascunho. Mudar só o Sistema não.</div>' : ''}
     <div class="fg-row">
       <div class="fg"><label>Disciplina</label><select id="pm-e-disc"><option value="Mecanico"${it.Disciplina === 'Mecanico' ? ' selected' : ''}>Mecânico</option><option value="Eletrico"${it.Disciplina === 'Eletrico' ? ' selected' : ''}>Elétrico</option></select></div>
       <div class="fg"><label>Frequência</label><select id="pm-e-freq">${PM_FREQS.map(f => `<option value="${f}"${it.Freq === f ? ' selected' : ''}>${PM_FREQ_NOME[f]} (${f})</option>`).join('')}</select></div>
     </div>
+    <div class="fg"><label>Sistema / conjunto</label><input type="text" id="pm-e-sis" list="pm-dl-sis-e" maxlength="60" value="${_esc(it.Sistema || '')}"><datalist id="pm-dl-sis-e">${pmSistemas_(PM.dados.itens).map(x => `<option value="${_esc(x)}">`).join('')}</datalist></div>
     <div class="fg"><label>Descrição</label><textarea id="pm-e-desc" rows="3" maxlength="500">${_esc(it.Descricao)}</textarea></div>
     <div class="fg-row">
       <div class="fg"><label>Ordem</label><input type="number" id="pm-e-ord" min="1" max="9999" value="${_esc(it.Ordem)}"></div>
@@ -541,6 +567,7 @@ async function pmSalvarItem_() {
   const id = PM.itemEd; if (!id) return;
   const row = { Disciplina: document.getElementById('pm-e-disc').value, Freq: document.getElementById('pm-e-freq').value,
                 Descricao: document.getElementById('pm-e-desc').value.replace(/\s+/g, ' ').trim(),
+                Sistema: document.getElementById('pm-e-sis').value.replace(/\s+/g, ' ').trim(),
                 Ordem: parseInt(document.getElementById('pm-e-ord').value, 10), Ativo: document.getElementById('pm-e-ativo').value };
   if (!isFinite(row.Ordem)) { pmToast_('Ordem inválida.', 'war'); return; }
   const r = await pmChamar_({ action: 'update', sheet: 'modelosItens', id, idCol: 'ID_Item', row });
