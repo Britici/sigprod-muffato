@@ -395,7 +395,7 @@ var ACL_LEITURA = {
   ordens: P_GEST, planejadas: P_GEST, configuracoes: P_GEST,
   usuarios: P_OPER,
   inspecoes: P_OPER, racs: [P_ADM], historico: P_GEST, compras: P_GEST,
-  preventiva: [P_ADM], manuaisSenhas: P_OPER,
+  manuaisSenhas: P_OPER,
   planosPM: [P_ADM], modelosItens: P_OPER, execItens: P_GEST,
   inspecaoItens: P_OPER
 };
@@ -408,7 +408,6 @@ var ACL_ESCRITA = {
   planejadas:    { append: [P_ADM], update: P_OPER, delete: P_OPER }, // criar = Planejamento (PCM, só admin); concluir/excluir(5 min) = Planejadas e Dashboard
   solicitacoes:  { append: [P_ADM, P_PRO, P_DIR], update: P_OPER, delete: [P_ADM] },
   inspecoes:     { append: P_OPER },
-  preventiva:    { append: [P_ADM] },
   historico:     { append: P_TODOS },
   salas:         { append: [P_ADM], update: [P_ADM], delete: [P_ADM] },
   maquinas:      { append: [P_ADM], update: [P_ADM], delete: [P_ADM] },
@@ -640,21 +639,15 @@ function doGet(e) {
       case 'readManuaisSenhas':
         nega = checarLeitura_(sess, 'manuaisSenhas');
         return resp_(nega || { ok: true, data: readSheet('manuaisSenhas') }, sess);
-      case 'previewPreventivas': // consulta aberta a quem tem a tela Planejadas; GERAR continua só admin
-        if (!pode_(sess, P_OPER)) return resp_(negar_(), sess);
-        return resp_(gerarPreventivasAutomaticas(true), sess);
       case 'pmPrevisao': // SÓ LEITURA: o que o motor de PM geraria hoje. Não grava nada.
         if (!pode_(sess, P_OPER)) return resp_(negar_(), sess);
         return resp_(pmPrevisao_(p.antecedencia, p.desde), sess);
       case 'pmPlanosTela': // v22: SÓ LEITURA para Administração/PCM (a página Planos PM)
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM abre Planos PM.'), sess);
         return resp_(pmPlanosTela_(), sess);
-      case 'planos_list':
+      case 'planos_list': // v23: nomes dos modelos de manutenção (aba ModelosItens), usado no cadastro de Ativos
         if (!pode_(sess, [P_ADM])) return resp_(negar_(), sess);
-        return resp_(listarPlanosPreventiva(), sess);
-      case 'planos_get':
-        if (!pode_(sess, [P_ADM])) return resp_(negar_(), sess);
-        return resp_(carregarPlanoPreventiva(p.modelo), sess);
+        return resp_(pmNomesModelos_(sheetToObjects(getSheet('modelosItens')), []), sess);
     }
     return resp_({ ok: false, error: 'GET action desconhecida: ' + p.action }, sess);
   } catch (err) {
@@ -744,9 +737,6 @@ function doPost(e) {
       case 'pmCopiarItens':
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM monta itens.'), sess);
         return resp_(pmCopiarItens(sess, d), sess);
-      case 'gerarPreventivasManual':
-        if (!pode_(sess, [P_ADM])) return resp_(negar_(), sess);
-        return resp_(gerarPreventivasAutomaticas(false), sess);
     }
     return resp_({ ok: false, error: 'POST action desconhecida: ' + d.action }, sess);
   } catch (err) {
@@ -1527,406 +1517,16 @@ function criarTriggerBackup() {
   Logger.log('✅ Trigger de backup diário criado (às 3h).');
 }
 
-const ID_PLANILHA_PLANOS = '1TP4qUd5tR5HmjtrSV6pYeveLSq0txBNtiNWUMVXVbAc';
-
-function listarPlanosPreventiva() {
-  const ss = SpreadsheetApp.openById(ID_PLANILHA_PLANOS);
-  return ss.getSheets()
-    .map(s => s.getName())
-    .filter(nome => !nome.startsWith('_'));
-}
-
-function carregarPlanoPreventiva(nomeModelo) {
-  const ss    = SpreadsheetApp.openById(ID_PLANILHA_PLANOS);
-  const sheet = ss.getSheetByName(nomeModelo);
-  if (!sheet) throw new Error('Modelo "' + nomeModelo + '" não encontrado.');
-  const dados    = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 0), 2).getValues();
-  const mecanico = dados.map(r => r[0]).filter(v => String(v).trim() !== '');
-  const eletrico = dados.map(r => r[1]).filter(v => String(v).trim() !== '');
-  return { mecanico, eletrico };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// PREVENTIVA AUTOMÁTICA POR PERIODICIDADE
-// ─────────────────────────────────────────────────────────────────────────
-// Regra: a geração NUNCA depende de a anterior ter sido concluída. É
-// calendário puro — se a periodicidade é Semanal, nasce uma preventiva nova
-// toda semana, executada a anterior ou não. Por isso a referência de cálculo
-// é "quando foi GERADA a última" (coluna Ultima_Preventiva_Gerada, em
-// Maquinas), nunca o status da OS anterior.
-//
-// Como usar:
-//   - GET  previewPreventivas      → dry-run: mostra o que SERIA gerado hoje,
-//                                     sem gravar nada.
-//   - POST gerarPreventivasManual  → gera de verdade (somente administração — checado no servidor desde a v14).
-//   - criarTriggerPreventivas()    → rodar UMA vez no editor pra agendar o
-//                                     disparo diário (5h).
-//   - Pré-requisito: coluna Ultima_Preventiva_Gerada em Maquinas (já existe).
-// ═══════════════════════════════════════════════════════════════════════════
-
-var PERIODICIDADE_DIAS = {
-  'Semanal':    7,
-  'Mensal':     28,   // múltiplos de 7: mesmo dia da semana em todo ciclo
-  'Trimestral': 84,   // v19: 84/168/336 = ciclos do motor de PM (T/S/A), todos múltiplos de 28
-  'Semestral':  168,
-  'Anual':      336
-};
-
-// Salas que NÃO entram na preventiva automática (decisão 01/10/2026: "não
-// tratar ainda"). Comparação sem acento/caixa/espaços nas pontas.
-var SALAS_FORA_PREVENTIVA = [
-  'UTILIDADES', 'SECUNDARIA',
-  'EFLUENTE INDUSTRIAL', 'EFLUENTES FINAIS', 'TRATAMENTO EFLUENTES'
-];
-
+// v24: gerador antigo de preventivas, agendador e leitura da planilha de planos antiga REMOVIDOS (vale o motor de PM / Planos de Manutenção).
 function semAcento_(v) {
   return String(v === null || v === undefined ? '' : v)
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-}
-
-function salaForaPreventiva_(sala) {
-  return SALAS_FORA_PREVENTIVA.indexOf(semAcento_(sala).toUpperCase()) >= 0;
 }
 
 // Ativo: só é "inativo" quando o valor diz isso. Vazio = ativo.
 function ativoSim_(v) {
   var s = semAcento_(v).toLowerCase();
   return ['nao', 'n', 'false', '0', 'inativo', 'desativado', 'off'].indexOf(s) < 0;
-}
-
-// Data da célula → Date em horário LOCAL. Texto 'yyyy-MM-dd' vira meia-noite
-// local (new Date('yyyy-MM-dd') seria UTC e, no fuso -03, cairia no dia anterior).
-function dataLocal_(v) {
-  if (v instanceof Date) return new Date(v.getTime());
-  var s = String(v === null || v === undefined ? '' : v).trim();
-  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
-  return new Date(v);
-}
-
-// dryRun=true: só calcula e devolve o que SERIA gerado, sem gravar nada.
-// dryRun=false: gera de verdade (cria PL em OS_Planejadas + atualiza
-//               Ultima_Preventiva_Gerada em Maquinas).
-//
-// Lock dedicado (não usa comLock genérico): a operação real percorre todas
-// as máquinas e pode levar mais que os 10s do comLock padrão. Trava a
-// seção inteira — leitura de Maquinas + gravação de todas as PL + update
-// da coluna — pra impedir que duas execuções concorrentes (gatilho manual
-// clicado + trigger diário disparando junto, ou duplo clique) leiam o
-// mesmo "ainda não gerada" e criem preventiva duplicada pra mesma máquina.
-// dryRun também passa pelo lock: mais barato que criar dois caminhos, e
-// evita ler Maquinas no meio de uma gravação real em andamento.
-function gerarPreventivasAutomaticas(dryRun) {
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) {
-    return { ok: false, error: 'Geração de preventivas já em andamento (outra execução segurando o lock). Tente novamente em instantes.' };
-  }
-  try {
-    var ag = null;
-    if (!dryRun) {
-      ag = agendarPreventivasInterno_(false); // dá data às máquinas novas antes de gerar
-      if (!ag.ok) return ag;
-    }
-    var res = gerarPreventivasAutomaticasInterno_(dryRun);
-    if (ag && res && res.ok) res.agendadas = ag.gravadas;
-    return res;
-  } catch (e) {
-    return { ok: false, error: e.toString() };
-  } finally {
-    if (!dryRun) invalidarCacheReadAll_(); // gravou em OS_Planejadas e Maquinas
-    lock.releaseLock();
-  }
-}
-
-function gerarPreventivasAutomaticasInterno_(dryRun) {
-  var shMaq = getSheet('maquinas');
-  var dataMaq = shMaq.getDataRange().getValues();
-  var headers = dataMaq[0];
-
-  var idxAtivo   = headers.indexOf('Ativo');
-  var idxSala    = headers.indexOf('Sala');
-  var idxNome    = headers.indexOf('Nome');
-  var idxTag     = headers.indexOf('Tag');
-  var idxPeriod  = headers.indexOf('Periodicidade_Preventiva');
-  var idxGerada  = headers.indexOf('Ultima_Preventiva_Gerada'); // -1 se a coluna não existir
-
-  if (idxPeriod < 0) {
-    return { ok: false, error: 'Coluna Periodicidade_Preventiva não encontrada em Maquinas.' };
-  }
-  // Sem Ultima_Preventiva_Gerada não há referência de data: a coluna é obrigatória.
-  if (idxGerada < 0) {
-    return { ok: false, error: 'Coluna Ultima_Preventiva_Gerada não existe em Maquinas. Crie o cabeçalho na planilha.' };
-  }
-
-  var hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
-
-  var geradas = [];
-  var semReferencia = 0; // sem data de referência: ficam de fora até o agendamento dar uma
-
-  for (var i = 1; i < dataMaq.length; i++) {
-    var linha = dataMaq[i];
-    var ativo = idxAtivo >= 0 ? ativoSim_(linha[idxAtivo]) : true;
-    if (!ativo) continue;
-
-    var periodicidade = String(linha[idxPeriod] || '').trim();
-    var intervaloDias = PERIODICIDADE_DIAS[periodicidade];
-    if (!intervaloDias) continue; // sem periodicidade reconhecida, ignora
-    if (salaForaPreventiva_(linha[idxSala])) continue; // sala fora do escopo (ver SALAS_FORA_PREVENTIVA)
-
-    var ultimaGerada = linha[idxGerada];
-    if (ultimaGerada === '' || ultimaGerada === null || ultimaGerada === undefined) { semReferencia++; continue; }
-    var referencia = dataLocal_(ultimaGerada);
-    if (isNaN(referencia.getTime())) { semReferencia++; continue; }
-    referencia.setHours(0, 0, 0, 0);
-
-    var proximaData = new Date(referencia.getTime() + intervaloDias * 24 * 60 * 60 * 1000);
-    if (hoje < proximaData) continue; // ainda não venceu
-
-    var sala   = linha[idxSala];
-    var maquina = linha[idxNome];
-    var tag    = idxTag >= 0 ? linha[idxTag] : '';
-
-    geradas.push({
-      sala: sala, maquina: maquina, tag: tag,
-      periodicidade: periodicidade,
-      prazoLimite: Utilities.formatDate(proximaData, Session.getScriptTimeZone(), 'yyyy-MM-dd'),
-      linhaPlanilha: i + 1 // identifica a máquina pela linha, nunca pelo nome (nomes repetem entre salas)
-    });
-  }
-
-  if (dryRun) {
-    var itens = geradas.map(function(g) {
-      return { sala: g.sala, maquina: g.maquina, tag: g.tag, periodicidade: g.periodicidade, prazoLimite: g.prazoLimite };
-    });
-    return { ok: true, dryRun: true, totalASerGerado: itens.length, semReferencia: semReferencia, itens: itens };
-  }
-
-  // Execução real: grava as OS_Planejadas. appendComNumero_ não abre lock
-  // próprio — já estamos dentro do lock dedicado de gerarPreventivasAutomaticas.
-  // Ultima_Preventiva_Gerada é gravada IMEDIATAMENTE após cada OS criada (não
-  // no fim): se a execução morrer no meio (timeout, erro), o que já foi gerado
-  // não é gerado de novo na rodada seguinte. Quem falhou continua "devendo" e
-  // tenta de novo na próxima rodada.
-  var criadas = [];
-  var falhas = [];
-  geradas.forEach(function(g) {
-    var res = appendComNumero_('planejadas', 'PL_Numero', 'PL-', {
-      Sala: g.sala,
-      Maquina: g.maquina,
-      Tag_Maquina: g.tag,
-      Tipo: 'Preventiva',
-      Prioridade: 3,
-      Prazo_Limite: g.prazoLimite,
-      Descricao_Planejada: 'Preventiva automática — periodicidade: ' + g.periodicidade,
-      Status: 'Pendente',
-      Criado_Em: new Date().toISOString()
-    });
-    logGravacao('Sistema (Preventiva Automática)', 'appendComNumero', 'planejadas', res.numero || (g.sala + '/' + g.maquina), res.ok ? 'sucesso' : 'falha', res.error || '');
-    if (res.ok) {
-      criadas.push(res.numero);
-      shMaq.getRange(g.linhaPlanilha, idxGerada + 1).setValue(hoje);
-    } else {
-      falhas.push({ sala: g.sala, maquina: g.maquina, erro: res.error });
-    }
-  });
-
-  Logger.log('✅ gerarPreventivasAutomaticas — ' + criadas.length + ' criada(s), ' + falhas.length + ' falha(s).');
-  return { ok: true, dryRun: false, criadas: criadas, falhas: falhas, semReferencia: semReferencia };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// AGENDAMENTO DAS PREVENTIVAS (1ª carga + ativos novos)
-// ─────────────────────────────────────────────────────────────────────────
-// Máquina SEM Ultima_Preventiva_Gerada não gera OS. Esta rotina dá a ela um
-// primeiro vencimento FUTURO, em dia útil, no primeiro dia com vaga
-// (AGENDAR_CAPACIDADE_DIA OS/dia, contando também a volta dos ciclos das
-// máquinas já agendadas) e grava
-//   Ultima_Preventiva_Gerada = vencimento − periodicidade.
-// As periodicidades são múltiplos de 7: a máquina vence sempre no mesmo dia
-// da semana (sem OS em fim de semana, sem drift). Atraso antigo é zerado.
-// Roda sozinha no início de toda geração real (inclusive a diária das 5h),
-// então ativo novo cadastrado entra na agenda no dia seguinte. À mão:
-//   agendarPreventivasPreview() (não grava) / agendarPreventivasReal().
-// Só mexe em máquina ativa, dentro do escopo e SEM data. Pode rodar sempre.
-// ═══════════════════════════════════════════════════════════════════════════
-var AGENDAR_INICIO_MIN     = '2026-10-13'; // não agenda antes desta data (yyyy-MM-dd); passou? usa o próximo dia útil
-var AGENDAR_CAPACIDADE_DIA = 6;
-var AGENDAR_JANELA_DIAS    = 84;           // 1º vencimento cai em até min(periodicidade, 84) dias (v19: era 91)
-var AGENDAR_HORIZONTE_DIAS = 336;          // até onde a carga futura é contada (v19: era 364; múltiplo de 28/84/168/336)
-// Feriados nacionais (só afetam o 1º vencimento; ciclos seguintes repetem o dia da semana).
-// Feriado local/emenda: acrescentar aqui.
-var AGENDAR_FERIADOS = [
-  '2026-10-12', '2026-11-02', '2026-11-20', '2026-12-25',
-  '2027-01-01', '2027-03-26', '2027-04-21', '2027-09-07',
-  '2027-10-12', '2027-11-02', '2027-11-15'
-];
-
-function chaveData_(d) {
-  return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
-}
-
-function somaDias_(d, n) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-}
-
-function diffDias_(a, b) { // b − a, em dias de calendário
-  return Math.round((b.getTime() - a.getTime()) / 86400000);
-}
-
-function ehDiaUtil_(d) {
-  var w = d.getDay();
-  return w !== 0 && w !== 6 && AGENDAR_FERIADOS.indexOf(chaveData_(d)) < 0;
-}
-
-function inicioAgendamento_(hoje) {
-  var ini = somaDias_(hoje, 1);
-  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(AGENDAR_INICIO_MIN);
-  if (m) {
-    var min = new Date(+m[1], +m[2] - 1, +m[3]);
-    if (min > ini) ini = min;
-  }
-  while (!ehDiaUtil_(ini)) ini = somaDias_(ini, 1);
-  return ini;
-}
-
-function agendarPreventivas_(dryRun) {
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) {
-    return { ok: false, error: 'Outra execução segurando o lock. Tente novamente em instantes.' };
-  }
-  try {
-    return agendarPreventivasInterno_(dryRun);
-  } catch (e) {
-    return { ok: false, error: e.toString() };
-  } finally {
-    if (!dryRun) invalidarCacheReadAll_();
-    lock.releaseLock();
-  }
-}
-
-// SEM lock próprio: chamar de dentro de um lock já ativo.
-function agendarPreventivasInterno_(dryRun) {
-  var cap = AGENDAR_CAPACIDADE_DIA, H = AGENDAR_HORIZONTE_DIAS;
-  if (!(cap > 0)) return { ok: false, error: 'AGENDAR_CAPACIDADE_DIA inválida.' };
-  var hoje = new Date(); hoje.setHours(0, 0, 0, 0);
-  var ini = inicioAgendamento_(hoje);
-
-  var sh   = getSheet('maquinas');
-  var data = sh.getDataRange().getValues();
-  var h    = data[0];
-  var iAtivo = h.indexOf('Ativo'), iSala = h.indexOf('Sala');
-  var iPer = h.indexOf('Periodicidade_Preventiva'), iGer = h.indexOf('Ultima_Preventiva_Gerada');
-  if (iPer < 0 || iGer < 0) {
-    return { ok: false, error: 'Faltam colunas em Maquinas (Periodicidade_Preventiva / Ultima_Preventiva_Gerada).' };
-  }
-
-  var carga = {}; // offset de calendário (a partir de ini) → OS já agendadas, incluindo a volta dos ciclos
-  var soma = function (off, dias, delta) {
-    for (var o = off; o < H; o += dias) carga[o] = (carga[o] || 0) + delta;
-  };
-  var ordemSala = {}, nSalas = 0, novos = [];
-  var cont = { foraEscopo: 0, jaTemData: 0, invalidas: 0 };
-
-  for (var i = 1; i < data.length; i++) {
-    var l = data[i];
-    if (iAtivo >= 0 && !ativoSim_(l[iAtivo])) continue;
-    var dias = PERIODICIDADE_DIAS[String(l[iPer] || '').trim()];
-    if (!dias) continue;
-    if (salaForaPreventiva_(l[iSala])) { cont.foraEscopo++; continue; }
-    var g = l[iGer];
-    if (g === '' || g === null || g === undefined) {
-      var sala = String(l[iSala]);
-      if (!(sala in ordemSala)) ordemSala[sala] = nSalas++;
-      novos.push({ linha: i, sala: sala, dias: dias, ord: ordemSala[sala] });
-      continue;
-    }
-    var ult = dataLocal_(g);
-    if (isNaN(ult.getTime())) { cont.invalidas++; continue; }
-    cont.jaTemData++;
-    var venc = somaDias_(ult, dias);
-    var atraso = diffDias_(venc, ini);
-    if (atraso > 0) venc = somaDias_(venc, Math.ceil(atraso / dias) * dias);
-    soma(diffDias_(ini, venc), dias, 1);
-  }
-
-  // Mais frequentes primeiro; dentro disso, por sala (técnico atende a sala toda no mesmo dia).
-  novos.sort(function (a, b) { return (a.dias - b.dias) || (a.ord - b.ord) || (a.linha - b.linha); });
-  var uteis = [];
-  for (var d0 = 0; d0 < AGENDAR_JANELA_DIAS; d0++) if (ehDiaUtil_(somaDias_(ini, d0))) uteis.push(d0);
-
-  var forcadas = 0;
-  novos.forEach(function (it) {
-    var janela = Math.min(it.dias, AGENDAR_JANELA_DIAS);
-    var escolhido = -1, melhor = -1, picoMelhor = 1e9;
-    for (var q = 0; q < uteis.length && uteis[q] < janela; q++) {
-      var o2 = uteis[q], pico = 0;
-      for (var r = o2; r < H; r += it.dias) { var c = carga[r] || 0; if (c > pico) pico = c; }
-      if (pico < cap) { escolhido = o2; break; }
-      if (pico < picoMelhor) { picoMelhor = pico; melhor = o2; }
-    }
-    if (escolhido < 0) { escolhido = melhor >= 0 ? melhor : (uteis.length ? uteis[0] : 0); forcadas++; }
-    soma(escolhido, it.dias, 1);
-    it.vence  = somaDias_(ini, escolhido);
-    it.ultima = somaDias_(it.vence, -it.dias);
-  });
-
-  var porDia = {}, porSala = {};
-  novos.forEach(function (it) {
-    var c = chaveData_(it.vence);
-    porDia[c] = (porDia[c] || 0) + 1;
-    var ps = porSala[it.sala] || (porSala[it.sala] = { n: 0, de: c, ate: c });
-    ps.n++; if (c < ps.de) ps.de = c; if (c > ps.ate) ps.ate = c;
-  });
-  var maxCarga = 0, diasAcimaCap = 0;
-  Object.keys(carga).forEach(function (k) {
-    if (carga[k] > maxCarga) maxCarga = carga[k];
-    if (carga[k] > cap) diasAcimaCap++;
-  });
-
-  if (!dryRun && novos.length) {
-    // Só mexe na coluna Ultima_Preventiva_Gerada; preserva o que já existe nas demais linhas.
-    var rng  = sh.getRange(2, iGer + 1, data.length - 1, 1);
-    var vals = rng.getValues();
-    novos.forEach(function (it) { vals[it.linha - 1][0] = it.ultima; });
-    rng.setValues(vals);
-    rng.setNumberFormat('yyyy-mm-dd');
-  }
-
-  return {
-    ok: true, dryRun: !!dryRun, inicio: chaveData_(ini), capacidadeDia: cap,
-    novas: novos.length, gravadas: dryRun ? 0 : novos.length,
-    jaTemData: cont.jaTemData, foraEscopo: cont.foraEscopo, datasInvalidas: cont.invalidas,
-    acimaDaCapacidade: forcadas, maxCarga: maxCarga, diasAcimaCap: diasAcimaCap,
-    porDia: porDia, porSala: porSala
-  };
-}
-
-function agendarLog_(r) {
-  if (!r.ok) { Logger.log('ERRO: ' + r.error); return; }
-  Logger.log((r.dryRun ? 'PREVIEW (nada gravado)' : 'GRAVADO: ' + r.gravadas + ' linha(s)') + ' | inicio=' + r.inicio + ' cap/dia=' + r.capacidadeDia);
-  Logger.log('novas=' + r.novas + ' jaTemData=' + r.jaTemData + ' foraEscopo=' + r.foraEscopo + ' datasInvalidas=' + r.datasInvalidas);
-  Logger.log('acimaDaCapacidade=' + r.acimaDaCapacidade + ' maxCarga=' + r.maxCarga + ' diasAcimaCap=' + r.diasAcimaCap);
-  Logger.log('porDia=' + JSON.stringify(r.porDia));
-  Logger.log('porSala=' + JSON.stringify(r.porSala));
-}
-
-function agendarPreventivasPreview() { agendarLog_(agendarPreventivas_(true)); }
-function agendarPreventivasReal()    { agendarLog_(agendarPreventivas_(false)); }
-
-// Rodar UMA VEZ, manualmente, depois de validar o preview e testar
-// gerarPreventivasAutomaticas(false). Agenda o disparo diário às 5h (antes do
-// início do 1º turno).
-function criarTriggerPreventivas() {
-  ScriptApp.getProjectTriggers().forEach(function(t) {
-    if (t.getHandlerFunction() === 'rodarGeracaoPreventivasDiaria') ScriptApp.deleteTrigger(t);
-  });
-  ScriptApp.newTrigger('rodarGeracaoPreventivasDiaria').timeBased().everyDays(1).atHour(5).create();
-  Logger.log('✅ Trigger de preventivas automáticas criado (diário, às 5h).');
-}
-
-function rodarGeracaoPreventivasDiaria() {
-  gerarPreventivasAutomaticas(false);
 }
 
 // Igual a jsonOut, mas recebe JSON já serializado (evita parse + stringify
