@@ -159,7 +159,7 @@ function authAplicarResposta(json) {
 // API — comunicação com Google Sheets
 // ══════════════════════════════════════════════════════════════════════
 // GETs só de leitura: podem ser disparados em duplicidade (hedging) sem efeito colateral.
-const _GET_SEGURO = /^(ping|read\w*|planos_list|inspAlertas|pmPlanosTela|pmPrevisao)$/;
+const _GET_SEGURO = /^(ping|read\w*|planos_list|inspAlertas|pmPlanosTela|pmPrevisao|pmChecklistTela)$/;
 const GET_TIMEOUT_MS   = 20000; // por tentativa (cold start do Apps Script costuma levar 3–8s)
 const GET_HEDGE_MS     = 7000;  // sem resposta em 7s → dispara um 2º pedido em paralelo
 const GET_MAX_TENTATIVAS = 4;
