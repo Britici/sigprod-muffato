@@ -637,6 +637,7 @@ async function _apiLoadAllImpl(silent = false, force = false) {
       durMin: Number(r.Duracao_Min) || 0,
       desc2: normStr(r.Servico_Executado),
       fotos: _parseJsonFotos(r, null),
+      pmChave: normStr(r.PM_Chave),
       criadoEm: normStr(r.Criado_Em)
     }));
     const max = Math.max(...db.planejadas.map(p => parseInt(p.numero.replace(/\D/g,''))||0), 0);

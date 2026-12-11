@@ -1,5 +1,6 @@
 // pm-checklist.js — Planejadas → Preventivas: abre o plano (checklist) da ocorrência e grava o resultado de cada item.
 // Servidor: GET pmChecklistTela (leitura) e POST pmGravarChecklist (grava, só online).
+function pmcAgora_() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
 var PMC = { dados: null, sel: {}, fotos: [], busy: false };
 // Botões da tela -> valor gravado: OK=OK, REPARADO-OK=CORRIGI, NOK=CORRETIVA|PARAR (escolha obrigatória), NÃO SE APLICA=NA
 var PMC_BTN = [['OK', 'OK'], ['CORRIGI', 'REPARADO - OK'], ['NOK', 'NOK'], ['NA', 'NÃO SE APLICA']];
@@ -34,7 +35,7 @@ function pmcMontarEnvio_(dados, sel, manutentor, finalizar, nFotos) {
 
 function pmcAbrir_(chave) {
   if (PMC.busy) return;
-  PMC.busy = true; PMC.sel = {}; PMC.fotos = [];
+  PMC.busy = true; PMC.sel = {}; PMC.fotos = []; PMC.ini = pmcAgora_();
   pmModal_('pmc-modal', 'Plano de manutenção', '<div class="empty"><p>Carregando…</p></div>', 760);
   apiGet({ action: 'pmChecklistTela', chave: chave }).then(function (r) {
     PMC.busy = false;
@@ -83,7 +84,8 @@ function pmcRender_() {
   var sc = document.getElementById('pmc-scroll'); var top = sc ? sc.scrollTop : 0;
   var tit = pmcEsc_(d.maquina) + (d.tag ? ' · ' + pmcEsc_(d.tag) : '') + ' — ' + pmcEsc_(PMC_FREQ[d.freq] || d.freq);
   var h = '<div style="font-size:13px;color:var(--txt2);margin-bottom:8px">' + pmcEsc_(d.sala) + ' · vence ' + pmcEsc_(fd(d.venc)) + ' · tolerância até ' + pmcEsc_(fd(d.tolAte)) +
-    ' · modelo: ' + pmcEsc_((d.modelos || []).join(', ')) + '</div>';
+    ' · modelo: ' + pmcEsc_((d.modelos || []).join(', ')) + (d.os ? ' · O.S. ' + pmcEsc_(d.os) : '') + '</div>';
+  if (d.finalizada && !d.osConcluida) h += '<div style="color:var(--red);margin-bottom:8px">⚠ Checklist finalizado, mas a O.S. ainda não foi concluída. Confira o manutentor e os horários e clique em Finalizar.</div>';
   if (d.finalizada) h += '<div style="background:var(--bg2,#eee);padding:8px;border-radius:6px;margin-bottom:8px">✅ Finalizada em ' + pmcEsc_(fd(d.feitaEm)) + ' por ' + pmcEsc_(d.manutentor) + '.</div>';
   if (d.aguardandoAprovacao) h += '<div style="color:var(--red);margin-bottom:8px">⚠ ' + Number(d.aguardandoAprovacao) + ' item(ns) deste plano ainda aguardam aprovação do PCM.</div>';
   var grupo = '';
@@ -124,9 +126,11 @@ function pmcRender_() {
   h += '<label class="btn btn-sm btn-gh" style="cursor:pointer">📷 Anexar fotos<input type="file" accept="image/*" multiple style="display:none" onchange="pmcFoto_(this)"></label></div>';
   var total = (d.itens || []).length, feitos = (d.itens || []).filter(function (it) { var x = PMC.sel[it.ID_Item]; return it.Resultado || (x && x.Resultado); }).length;
   var nome = (typeof CU !== 'undefined' && CU && CU.nome) || '';
-  var rodape = d.finalizada ? '' :
+  var rodape = (d.finalizada && d.osConcluida) ? '' :
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><label style="font-size:13px">Manutentor ' +
     '<input id="pmc-man" style="margin-left:4px" value="' + pmcEsc_(d.manutentorSel || nome) + '"></label>' +
+    '<label style="font-size:13px">Início <input id="pmc-ini" type="time" value="' + pmcEsc_(PMC.ini || '') + '"></label>' +
+    '<label style="font-size:13px">Fim <input id="pmc-fim" type="time" placeholder="ao finalizar"></label>' +
     '<span style="font-size:13px">' + feitos + '/' + total + ' itens</span>' +
     '<button class="btn btn-gh" onclick="pmcSalvar_(false)">Salvar parcial</button><button class="btn" ' + (feitos < total ? 'disabled title="Marque todos os itens para finalizar" ' : '') + 'onclick="pmcSalvar_(true)">Finalizar</button></div>';
   pmModal_('pmc-modal', tit, '<div id="pmc-scroll" style="max-height:70vh;overflow:auto">' + h + '</div>' + rodape, 760);
@@ -143,11 +147,21 @@ async function pmcSalvar_(fin) {
     if (!(await pmcSubirFotos_(PMC.dados))) return;
     e = pmcMontarEnvio_(PMC.dados, PMC.sel, man, fin, PMC.fotos.length);
     if (e.erro) { pmToast_(e.erro, 'er', 6000); return; }
+    if (fin) {
+      var ini = (document.getElementById('pmc-ini') || {}).value || PMC.ini || '', fim = (document.getElementById('pmc-fim') || {}).value || pmcAgora_();
+      e.body.ini = ini; e.body.fim = fim;
+      if (ini && fim < ini) { if (!confirm('A hora de fim é menor que a de início. O serviço virou a meia-noite?')) return; e.body.viradaMeiaNoite = true; }
+    }
     e.body.fotos = PMC.fotos.map(function (f) { return f.url; });
     var r = await apiPost(e.body, true);
     if (!r) { pmToast_('Sem conexão com o servidor. Nada foi gravado.', 'er', 7000); return; }
     if (!r.ok) { pmToast_(r.error || r.code || 'Erro ao gravar.', 'er', 8000); return; }
-    pmToast_(fin ? 'Plano finalizado.' : 'Itens salvos.', 'ok');
+    if (fin && r.os && r.os.ok) pmToast_('Plano finalizado. O.S. ' + (r.os.os || r.os.numero) + ' registrada.', 'ok', 6000);
+    else if (fin && r.os && !r.os.ok) pmToast_('Checklist finalizado, mas a O.S. não foi concluída: ' + (r.os.error || 'erro') + '. Abra o plano e finalize de novo.', 'war', 10000);
+    else pmToast_(fin ? 'Plano finalizado.' : 'Itens salvos.', 'ok');
+    try { if (typeof apiLoadAll === 'function') await apiLoadAll(true, true); } catch (x) {}
+    if (typeof renderPlan === 'function') renderPlan();
+    if (typeof updStats === 'function') updStats();
     var chave = PMC.dados.chave;
     if (typeof pmPrev !== 'undefined') { pmPrev = null; pmPrevTs = 0; }
     PMC.busy = false;

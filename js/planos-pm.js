@@ -404,7 +404,7 @@ async function pmExecutarCopia_() {
 function pmRenderModelos_() {
   const el = document.getElementById('pm-aba'); if (!el) return;
   const mods = PM.idx.modelos;
-  el.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-sm btn-p" onclick="pmNovoModelo_()">＋ Novo modelo</button></div>` +
+  el.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-sm btn-gh" style="margin-right:8px" onclick="pmImportarAbrir_()">📥 Importar do Sheets</button><button class="btn btn-sm btn-p" onclick="pmNovoModelo_()">＋ Novo modelo</button></div>` +
     (mods.length ? mods.map(m => `<div class="edit-row" style="align-items:center;gap:10px;flex-wrap:wrap">
       <div style="flex:1;min-width:180px"><div style="font-size:15px;font-weight:500">${_esc(m.nome)}</div>
         <div style="font-size:13px;color:var(--txt3)">${Object.keys(m.maqs).length} máquina(s) · ${m.ativos} iten(s) ativo(s)</div></div>
@@ -413,6 +413,54 @@ function pmRenderModelos_() {
         ${!m.ativos ? '<span class="badge b-pen">sem itens</span>' : ''}</div>
       <button class="btn btn-sm btn-gh" data-k="${_esc(m.key)}" onclick="pmAbrirModelo_(this.dataset.k)">Abrir itens</button></div>`).join('')
       : '<div class="empty"><p>Nenhum modelo ainda. Crie um novo ou monte o plano de uma máquina.</p></div>');
+}
+
+// ── Importar modelos do Google Sheets (pmImportarApp: prévia → importar) ──
+function pmImpKey_(s) { return pmNorm_(s).replace(/[^a-z0-9]+/g, ' ').trim(); }
+PM.imp = { planilha: '', aba: 'Itens', prev: null, sel: new Set() };
+function pmImpHtml_() {
+  const I = PM.imp, r = I.prev;
+  let h = `<div style="font-size:13px;color:var(--txt2);margin-bottom:8px">Cole o link da planilha do Google Sheets (compartilhada com a conta do sistema). Itens novos entram como <b>Rascunho</b>; item que mudou volta para Rascunho; "APAGAR" na Obs_PCM desativa o item.</div>
+    <input id="pmi-url" style="width:100%;margin-bottom:6px" placeholder="Link ou ID da planilha" value="${_esc(I.planilha)}">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label style="font-size:13px">Aba <input id="pmi-aba" style="width:120px" value="${_esc(I.aba)}"></label>
+    <button class="btn btn-sm btn-gh" onclick="pmImportarPrevia_()">Prévia</button></div>`;
+  if (r) {
+    const x = r.resumo, err = new Set((x.modelosComErro || []).map(pmImpKey_));
+    h += `<div style="font-size:13px;margin-bottom:6px">${r.previa ? 'PRÉVIA (nada gravado)' : '<b>IMPORTADO</b>'}: <b>${x.novos}</b> novo(s) · <b>${x.atualizar}</b> alterado(s) (${x.voltamRascunho} voltam p/ Rascunho) · <b>${x.apagar}</b> a desativar · ${x.iguais} iguais · ${x.ignoradas} duplicado(s) ignorado(s)</div>`;
+    (x.avisosGlobais || []).forEach(m => { h += `<div style="color:var(--red);font-size:13px">⚠ ${_esc(m)}</div>`; });
+    if (x.erros.length) h += `<div style="color:var(--red);font-size:13px;margin:4px 0">Erros (o modelo inteiro fica de fora):</div><div style="max-height:110px;overflow:auto;font-size:12px">${x.erros.map(e => `linha ${e.linha} ${_esc(e.id)}: ${_esc(e.motivo)}`).join('<br>')}</div>`;
+    if (r.previa) {
+      h += `<div style="font-weight:700;margin:10px 0 4px">Modelos a importar</div><div style="max-height:180px;overflow:auto">` +
+        r.modelos.map((m, i) => { const bad = err.has(pmImpKey_(m.nome));
+          return `<label style="display:block;font-size:14px"><input type="checkbox" ${bad ? 'disabled' : ''} ${I.sel.has(m.nome) ? 'checked' : ''} onchange="pmImpSel_(${i},this.checked)"> ${_esc(m.nome)} <span style="color:var(--txt3)">(${m.itens} itens${bad ? ' · com erro' : ''})</span></label>`; }).join('') + `</div>
+        <div style="margin-top:12px"><button class="btn btn-p" onclick="pmImportarReal_()">Importar selecionados</button></div>`;
+    }
+  }
+  return h;
+}
+function pmImpSel_(i, on) { const m = PM.imp.prev.modelos[i]; if (on) PM.imp.sel.add(m.nome); else PM.imp.sel.delete(m.nome); }
+function pmImportarAbrir_() { PM.imp.prev = null; PM.imp.sel = new Set(); pmImpRender_(); }
+function pmImpRender_() { pmModal_('pmi-modal', 'Importar modelos do Sheets', '<div id="pmi-corpo">' + pmImpHtml_() + '</div>', 640); }
+function pmImpLer_() { const u = document.getElementById('pmi-url'), a = document.getElementById('pmi-aba'); if (u) PM.imp.planilha = u.value.trim(); if (a) PM.imp.aba = a.value.trim() || 'Itens'; }
+async function pmImportarPrevia_() {
+  pmImpLer_();
+  const r = await pmChamar_({ action: 'pmImportarApp', planilha: PM.imp.planilha, aba: PM.imp.aba, real: false });
+  if (!r || !r.ok) return;
+  PM.imp.prev = r; PM.imp.sel = new Set();
+  const err = new Set((r.resumo.modelosComErro || []).map(pmImpKey_));
+  r.modelos.forEach(m => { if (!err.has(pmImpKey_(m.nome))) PM.imp.sel.add(m.nome); });
+  pmImpRender_();
+}
+async function pmImportarReal_() {
+  pmImpLer_();
+  const mods = [...PM.imp.sel];
+  if (!mods.length) { pmToast_('Marque ao menos um modelo.', 'war'); return; }
+  if (!confirm('Importar ' + mods.length + ' modelo(s)? Itens novos entram como Rascunho.')) return;
+  const r = await pmChamar_({ action: 'pmImportarApp', planilha: PM.imp.planilha, aba: PM.imp.aba, modelos: mods, real: true });
+  if (!r || !r.ok) return;
+  PM.imp.prev = r; pmImpRender_();
+  pmToast_('Importação concluída.', 'ok');
+  if (await pmRecarregar_()) pmRender_();
 }
 
 function pmNovoModelo_() {

@@ -257,6 +257,15 @@ function renderSolPanel_() {
 // ── Preventivas: vencimentos vindos dos Planos de Manutenção (motor de PM, SÓ LEITURA) ──
 // Sem botões de verificar/gerar: a lista carrega ao abrir a aba e se atualiza sozinha (no máx. 1x por minuto).
 // A geração das O.S. a partir dos planos ainda não está ligada.
+async function pmGerarOSAgora_() {
+  const r = await apiPost({ action: 'pmGerarOS' }, true);
+  if (!r || !r.ok) { showToast('Não foi possível gerar: ' + ((r && (r.error || r.code)) || 'sem resposta do servidor'), 'er', 7000); return; }
+  showToast(r.criadas ? (r.criadas + ' O.S. de preventiva criada(s)' + (r.restantes ? ' (restam ' + r.restantes + ': gere de novo)' : '') + '.') : 'Nenhuma O.S. nova: tudo já está gerado.', 'ok', 6000);
+  pmPrev = null; pmPrevTs = 0;
+  try { await apiLoadAll(true, true); } catch (e) {}
+  if (typeof renderPlan === 'function') renderPlan();
+  renderPrevPanel_();
+}
 var pmPrev = null;        // último retorno de pmPrevisao
 var pmPrevBusy = false;
 var pmPrevTs = 0;         // quando carregou (ou falhou) pela última vez
@@ -287,8 +296,9 @@ function renderPrevPanel_() {
   if (planAba !== 'preventivas') return;
   if (!pmPrev || (Date.now() - pmPrevTs) >= PM_PREV_TTL_MS) carregarPrevPM_();
 
-  const link = (typeof ehPCM_ === 'function' && typeof CU !== 'undefined' && ehPCM_(CU))
-    ? '<button class="btn btn-sm btn-gh" onclick="showPage(\'planos-pm\')">Abrir Planos de Manutenção</button>' : '';
+  const pcm = (typeof ehPCM_ === 'function' && typeof CU !== 'undefined' && ehPCM_(CU));
+  const link = pcm
+    ? '<span><button class="btn btn-sm btn-gh" onclick="pmGerarOSAgora_()">Gerar O.S. agora</button> <button class="btn btn-sm btn-gh" onclick="showPage(\'planos-pm\')">Abrir Planos de Manutenção</button></span>' : '';
   const cab = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px">' +
     '<strong>Vencimentos dos Planos de Manutenção</strong> <span style="font-size:12px;color:var(--txt2)">(clique na linha para abrir o plano)</span>' + link + '</div>';
   let corpo = '';
@@ -309,9 +319,9 @@ function renderPrevPanel_() {
     const MAX = 40;
     if (itens.length) {
       corpo += '<div style="max-height:260px;overflow:auto"><table style="width:100%;font-size:13px"><thead><tr>' +
-        '<th style="text-align:left">Situação</th><th style="text-align:left">Sala</th><th style="text-align:left">Máquina</th>' +
+        '<th style="text-align:left">O.S.</th><th style="text-align:left">Situação</th><th style="text-align:left">Sala</th><th style="text-align:left">Máquina</th>' +
         '<th style="text-align:left">Tag</th><th style="text-align:left">Frequência</th><th style="text-align:left">Vencimento</th><th style="text-align:left">Tolerância até</th></tr></thead><tbody>' +
-        itens.slice(0, MAX).map(i => '<tr' + (i.situacao !== 'absorvida' && typeof pmcAbrir_ === 'function' ? ' style="cursor:pointer" title="Abrir o plano" onclick="pmcAbrir_(\'' + _escPl(i.chave) + '\')"' : '') + '><td>' + _escPl(PM_PREV_SIT[i.situacao] || i.situacao) + '</td><td>' + _escPl(i.sala) + '</td><td>' + _escPl(i.maquina) +
+        itens.slice(0, MAX).map(i => '<tr' + (i.situacao !== 'absorvida' && typeof pmcAbrir_ === 'function' ? ' style="cursor:pointer" title="Abrir o plano" onclick="pmcAbrir_(\'' + _escPl(i.chave) + '\')"' : '') + '><td>' + _escPl((((typeof db !== 'undefined' && db.planejadas) || []).find(p => p.pmChave === i.chave) || {}).numero || '—') + '</td><td>' + _escPl(PM_PREV_SIT[i.situacao] || i.situacao) + '</td><td>' + _escPl(i.sala) + '</td><td>' + _escPl(i.maquina) +
           '</td><td>' + _escPl(i.tag) + '</td><td>' + _escPl(PM_PREV_FREQ[i.freq] || i.freq) + '</td><td>' + _escPl(fd(i.venc)) + '</td><td>' + _escPl(fd(i.tolAte)) + '</td></tr>').join('') +
         '</tbody></table></div>';
       if (itens.length > MAX) corpo += '<div style="color:var(--txt2);font-size:12px;margin-top:4px">+ ' + (itens.length - MAX) + ' não listadas</div>';
@@ -385,10 +395,10 @@ function renderPlan() {
     <td style="font-family:var(--fm);font-size:13px;color:${p.prazo<t&&p.status!=='Concluída'?'var(--red)':'var(--txt)'}">${_esc(fd(p.prazo))}</td>
     <td>${stBadge(p.status)}</td>
     <td><div style="display:flex;gap:4px;flex-wrap:nowrap;align-items:center">
-      ${p.status!=='Concluída'?`<button class="btn btn-sm btn-g" onclick="abrirConcluir('${_escAttr(p.numero)}','plan')">Concluir</button>`:''}
-      ${podeEditar(p.criadoEm)?`<button class="btn btn-sm btn-gh" onclick="editarPlan('${_escAttr(p.numero)}')">✎ Editar</button>`:''}
+      ${p.status!=='Concluída'?(p.pmChave?`<button class="btn btn-sm btn-g" onclick="pmcAbrir_('${_escAttr(p.pmChave)}')">📋 Plano</button>`:`<button class="btn btn-sm btn-g" onclick="abrirConcluir('${_escAttr(p.numero)}','plan')">Concluir</button>`):''}
+      ${podeEditar(p.criadoEm)&&!p.pmChave?`<button class="btn btn-sm btn-gh" onclick="editarPlan('${_escAttr(p.numero)}')">✎ Editar</button>`:''}
       <button class="btn btn-sm btn-gh" onclick="verDet('${_escAttr(p.numero)}','pl')">Ver</button>
-      ${podeEditar(p.criadoEm)?`<button class="btn btn-d" onclick="delPlan('${_escAttr(p.numero)}')">✕</button>`:''}
+      ${podeEditar(p.criadoEm)&&!p.pmChave?`<button class="btn btn-d" onclick="delPlan('${_escAttr(p.numero)}')">✕</button>`:''}
     </div></td>
   </tr>`;
   };
