@@ -2807,7 +2807,7 @@ function pmPlanosTela_() {
 }
 
 // ── Checklist do PM (3c) ─────────────────────────────────────────────────────
-var PM_RESULTADOS = ['OK', 'CORRIGI', 'CORRETIVA', 'PARAR', 'NA']; // CORRIGI = "Reparado - OK"; CORRETIVA/PARAR = NOK; NA = Não se aplica (exige justificativa)
+var PM_RESULTADOS = ['OK', 'CORRIGI', 'CORRETIVA', 'PARAR', 'NA']; // CORRIGI = "Reparado - OK"; CORRETIVA/PARAR = NOK; NA = Não se aplica (sem observação: o mesmo plano serve a máquinas diferentes)
 var PM_ORDEM_FREQ = ['Q', 'M', 'T', 'S', 'A'];
 
 // Itens que a OS da chave exige: ativos, do(s) modelo(s) dos planos da ocorrência, com Freq <= frequência da OS (cascata).
@@ -2834,7 +2834,7 @@ function pmChecklistValidar_(enviados, exigidos) {
     if (own_(vistos, id)) return 'Item repetido na lista: ' + id;
     vistos[id] = 1;
     if (PM_RESULTADOS.indexOf(e.Resultado) < 0) return 'Resultado inválido no item ' + id + ' (use OK, CORRIGI, CORRETIVA, PARAR ou NA).';
-    if (e.Resultado !== 'OK' && String(e.Observacao || '').trim().length < 3) return 'Descreva o problema no item ' + id + ' (observação obrigatória quando não está OK; em "Não se aplica", diga o motivo).';
+    if (e.Resultado !== 'OK' && e.Resultado !== 'NA' && String(e.Observacao || '').trim().length < 3) return 'Descreva o problema no item ' + id + ' (observação obrigatória em REPARADO e NOK; "Não se aplica" não exige).';
     if (String(e.Observacao || '').length > 1000) return 'Observação longa demais no item ' + id + '.';
     if (e.Foto_URL) return 'Foto por item não é aceita: anexe as fotos ao plano.';
   }
