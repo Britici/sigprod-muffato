@@ -85,16 +85,6 @@ async function pmaMostrar_(id) {
   if (!r || !r.ok) return;
   if (await pmRecarregar_()) pmRender_();
 }
-async function pmaMostrarTodosOcultos_() {
-  var n = Object.keys((PM.dados && PM.dados.ocultos) || {}).length;
-  if (!n) return;
-  if (!confirm('Voltar a exibir os ' + n + ' ativo(s) ocultos em definitivo?')) return;
-  var r = await pmChamar_({ action: 'pmOcultar', todos: true, ocultar: false });
-  if (!r || !r.ok) return;
-  PM.filtro.todos = false;
-  if (await pmRecarregar_()) pmRender_();
-}
-function pmaAlternarOcultos_(on) { PM.filtro.todos = !!on; pmListaMaquinas_(); }
 
 // ── Painel do administrador ──
 var PMA_TEXTO = {

@@ -14,7 +14,7 @@ const PM_STATUS_CLS = { 'Rascunho': 'b-pen', 'Em revisao': 'b-pre', 'Aprovado': 
 // Estilos inline: dentro de .fg o CSS do sistema transforma checkbox em campo de texto (some o "check"); data/select soltos ficam brancos no tema escuro.
 const PM_CHK = 'appearance:auto;-webkit-appearance:checkbox;width:18px;height:18px;padding:0;';
 const PM_INP = 'background:var(--inp);color:var(--txt);border:1px solid var(--bord);border-radius:var(--rs);padding:8px;font-size:15px;';
-const PM = { dados: null, idx: null, aba: 'maquinas', filtro: { sala: '', busca: '', sit: '', todos: false },
+const PM = { dados: null, idx: null, aba: 'maquinas', filtro: { sala: '', busca: '', sit: '' },
              busy: false, copia: null, modelo: null, mostrarInativos: false, filtroStatus: '' };
 
 // ═══ PM-FRONT-PURO:INICIO ═══ (sem DOM: testado em Node)
@@ -87,7 +87,7 @@ function pmElegiveis_(itens, ids, para) {
 function pmFiltrarMaquinas_(maquinas, idx, filtro, ocultos) {
   const busca = pmNorm_(filtro.busca), oc = ocultos || {};
   return (maquinas || []).filter(m => {
-    if (!filtro.todos && Object.prototype.hasOwnProperty.call(oc, m.id) && !idx.porMaq[m.id]) return false;
+    if (Object.prototype.hasOwnProperty.call(oc, m.id) && !idx.porMaq[m.id]) return false;
     if (filtro.sala && m.sala !== filtro.sala) return false;
     if (busca && pmNorm_(m.nome + ' ' + (m.tag || '') + ' ' + m.sala).indexOf(busca) < 0) return false;
     const pl = idx.porMaq[m.id];
@@ -209,16 +209,14 @@ function pmRenderMaquinas_() {
           <option value="semitens"${f.sit === 'semitens' ? ' selected' : ''}>Com plano, sem itens aprovados</option></select></div>
         <div class="fg"><label>Buscar</label><input type="text" id="pm-f-busca" placeholder="nome ou tag" value="${_esc(f.busca)}" oninput="pmFiltrar_(true)"></div>
       </div>
-      ${Object.keys((PM.dados && PM.dados.ocultos) || {}).length ? `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:14px;margin-top:4px">
-        <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${f.todos ? 'checked' : ''} onchange="pmaAlternarOcultos_(this.checked)" style="${PM_CHK}"> Mostrar ativos ocultos (${Object.keys(PM.dados.ocultos).length})</label>
-        <button class="btn btn-sm btn-gh" onclick="pmaMostrarTodosOcultos_()">Mostrar todos os ativos (desocultar)</button></div>` : ''}
+
     </div>
     <div id="pm-lista-maq"></div>`;
   pmListaMaquinas_();
 }
 
 function pmFiltrar_(soBusca) {
-  PM.filtro = { sala: document.getElementById('pm-f-sala').value, sit: document.getElementById('pm-f-sit').value, busca: document.getElementById('pm-f-busca').value, todos: PM.filtro.todos };
+  PM.filtro = { sala: document.getElementById('pm-f-sala').value, sit: document.getElementById('pm-f-sit').value, busca: document.getElementById('pm-f-busca').value };
   pmListaMaquinas_();
 }
 
@@ -227,7 +225,8 @@ function pmListaMaquinas_() {
   if (!el) return;
   const oc = (PM.dados && PM.dados.ocultos) || {};
   const idx = PM.idx, lista = pmFiltrarMaquinas_(db.maquinas || [], idx, PM.filtro, (PM.dados && PM.dados.ocultos) || {});
-  if (!lista.length) { el.innerHTML = '<div class="empty"><p>Nenhum ativo encontrado.</p></div>'; return; }
+  const ocultosHtml = pmOcultosHtml_(oc, idx);
+  if (!lista.length) { el.innerHTML = '<div class="empty"><p>Nenhum ativo encontrado.</p></div>' + ocultosHtml; return; }
   const porSala = {};
   lista.forEach(m => { (porSala[m.sala] = porSala[m.sala] || []).push(m); });
   el.innerHTML = Object.keys(porSala).sort((a, b) => a.localeCompare(b, 'pt-BR')).map(sala => `
@@ -246,11 +245,23 @@ function pmListaMaquinas_() {
           <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">${chips} ${aviso}</div>
           <div style="display:flex;gap:6px">
             <button class="btn btn-sm btn-gh" data-mid="${_esc(m.id)}" onclick="pmAbrirPlano_(this.dataset.mid)">${pl ? '✎ Plano' : '＋ Montar'}</button>
-            ${!pl ? (oc[m.id] ? `<button class="btn btn-sm btn-gh" data-mid="${_esc(m.id)}" onclick="pmaMostrar_(this.dataset.mid)" title="${_esc(oc[m.id].motivo || '')}">👁 Mostrar</button>` : `<button class="btn btn-sm btn-gh" data-mid="${_esc(m.id)}" onclick="pmaOcultar_(this.dataset.mid)" title="Ocultar desta lista (ex.: manutenção predial)">🚫 Ocultar</button>`) : ''}
+            ${!pl ? `<button class="btn btn-sm btn-gh" data-mid="${_esc(m.id)}" onclick="pmaOcultar_(this.dataset.mid)" title="Ocultar desta lista (ex.: manutenção predial)">🚫 Ocultar</button>` : ''}
             ${pl ? `<button class="btn btn-sm btn-gh" data-mid="${_esc(m.id)}" onclick="pmAbrirCopia_(this.dataset.mid)">⧉ Copiar</button>` : ''}
           </div></div>`;
       }).join('')}
-    </div>`).join('');
+    </div>`).join('') + ocultosHtml;
+}
+// Ativos ocultos: sempre no fim da lista, cada um com “Mostrar”.
+function pmOcultosHtml_(oc, idx) {
+  const hid = (db.maquinas || []).filter(m => Object.prototype.hasOwnProperty.call(oc, m.id) && !idx.porMaq[m.id])
+    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+  if (!hid.length) return '';
+  return `<div style="margin-top:24px;padding-top:8px;border-top:2px solid var(--bord)">
+    <div style="font-size:13px;font-weight:700;color:var(--txt3);text-transform:uppercase;letter-spacing:1px;padding:6px 0;display:flex;justify-content:space-between"><span>🚫 Ativos ocultos</span><span style="font-weight:400">${hid.length}</span></div>
+    ${hid.map(m => `<div class="edit-row" style="align-items:center;gap:10px;flex-wrap:wrap;opacity:.8">
+      <div style="flex:1;min-width:180px"><div style="font-size:15px">${_esc(m.nome)}${m.tag ? ` <span style="font-size:12px;color:var(--txt3)">${_esc(m.tag)}</span>` : ''}</div>
+      <div style="font-size:13px;color:var(--txt3)">${_esc(m.sala || '')}${oc[m.id].motivo ? ' · ' + _esc(oc[m.id].motivo) : ''}</div></div>
+      <button class="btn btn-sm btn-gh" data-mid="${_esc(m.id)}" onclick="pmaMostrar_(this.dataset.mid)">👁 Mostrar novamente</button></div>`).join('')}</div>`;
 }
 
 // ── Modal: plano da máquina ─────────────────────────────────────────────────
