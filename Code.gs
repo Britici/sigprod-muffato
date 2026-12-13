@@ -647,7 +647,7 @@ function doGet(e) {
         return resp_(pmChecklistTela_(p.chave), sess);
       case 'pmPlanosTela': // v22: SÓ LEITURA para Administração/PCM (a página Planos PM)
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM abre Planos PM.'), sess);
-        return resp_(pmPlanosTela_(), sess);
+        return resp_(pmPlanosTela_(sess), sess);
       case 'planos_list': // v23: nomes dos modelos de manutenção (aba ModelosItens), usado no cadastro de Ativos
         if (!pode_(sess, [P_ADM])) return resp_(negar_(), sess);
         return resp_(pmNomesModelos_(sheetToObjects(getSheet('modelosItens')), []), sess);
@@ -740,6 +740,18 @@ function doPost(e) {
       case 'pmGerarOS':
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM gera as O.S. de preventiva.'), sess);
         return resp_(pmGerarOS_(sess ? sess.nome : ''), sess);
+      case 'pmOcultar':
+        if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM oculta ativos.'), sess);
+        return resp_(pmOcultar(sess, d), sess);
+      case 'pmAdminEstado':
+        if (!pmEhSuper_(sess)) return resp_(negar_('Somente o usuário admin.'), sess);
+        return resp_(pmAdminEstado_(), sess);
+      case 'pmAdminPreview':
+        if (!pmEhSuper_(sess)) return resp_(negar_('Somente o usuário admin.'), sess);
+        return resp_(pmAdminPreview(sess, d), sess);
+      case 'pmAdminExecutar':
+        if (!pmEhSuper_(sess)) return resp_(negar_('Somente o usuário admin.'), sess);
+        return resp_(pmAdminExecutar(sess, d), sess);
       case 'pmImportarApp':
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM importa modelos.'), sess);
         return resp_(pmImportarApp(sess, d), sess);
@@ -2791,7 +2803,7 @@ function pmCopiarItens(sess, d) {
 }
 
 // GET pmPlanosTela: tudo que a página Planos PM precisa (só Administração/PCM). Só lê.
-function pmPlanosTela_() {
+function pmPlanosTela_(sess) {
   var planos = sheetToObjects(getSheet('planosPM')).map(function(r) {
     return { ID_Plano: r.ID_Plano, ID_Maquina: r.ID_Maquina, Freq: r.Freq, Modelo: r.Modelo, Primeira: r.Primeira, Ativo: r.Ativo };
   });
@@ -2803,7 +2815,7 @@ function pmPlanosTela_() {
              Obs_PCM: r.Obs_PCM === undefined || r.Obs_PCM === null ? '' : String(r.Obs_PCM).trim(),
              Seguranca_EPI: r.Seguranca_EPI === undefined || r.Seguranca_EPI === null ? '' : String(r.Seguranca_EPI).trim() };
   });
-  return { ok: true, hoje: pmHoje_(), planos: planos, itens: itens };
+  return { ok: true, hoje: pmHoje_(), planos: planos, itens: itens, ocultos: pmOcultosLer_(), liberado: pmLiberado_(), superAdmin: pmEhSuper_(sess) };
 }
 
 // ── Checklist do PM (3c) ─────────────────────────────────────────────────────
@@ -3080,7 +3092,8 @@ function pmChecklistTela_(chave) {
 // ═════════════════════════════════════════════════════════════════
 // Fase de TESTE: geração automática (gatilho) DESLIGADA. Só o botão "Gerar O.S. agora" cria O.S. preventivas.
 // Quando validar tudo e limpar os dados de teste (pmLimparTesteApagar), troque para true, publique e rode pmCriarTriggerPreventivas().
-var PM_GERACAO_AUTOMATICA = false;
+// A liberação vive em Configuracoes (PM_GERACAO_AUTOMATICA = Sim/Nao), controlada só pelo login admin (painel Planos → Modelos → Abrir itens).
+function pmLiberado_() { return pmCfgGet_('PM_GERACAO_AUTOMATICA').toLowerCase() === 'sim'; }
 var PM_OS_ANTECEDENCIA = 10, PM_OS_JANELA_ATRASO = 30, PM_OS_MAX_POR_RODADA = 60;
 var PM_FREQ_NOME_ = { Q: 'Quinzenal', M: 'Mensal', T: 'Trimestral', S: 'Semestral', A: 'Anual' };
 var PM_CONCLUINDO_ = '';
@@ -3127,17 +3140,28 @@ function pmGerarOS_(usuario) {
 
 // Trigger diário (instalado por pmCriarTriggerPreventivas). Só registra no log.
 function pmGerarOSDiaria() {
-  if (!PM_GERACAO_AUTOMATICA) { Logger.log('Geração automática desligada (PM_GERACAO_AUTOMATICA = false). Nada criado.'); return; }
+  if (!pmLiberado_()) { Logger.log('Geração automática desligada (PM_GERACAO_AUTOMATICA = Nao). Nada criado.'); return; }
   var r = pmGerarOS_('trigger');
-  Logger.log(r.ok ? ('O.S. preventivas criadas: ' + r.criadas + (r.restantes ? ' (restam ' + r.restantes + ' para a próxima rodada)' : '')) : ('FALHA: ' + (r.error || '')));
+  var txt = r.ok ? ('O.S. preventivas criadas: ' + r.criadas + (r.restantes ? ' (restam ' + r.restantes + ' para a próxima rodada)' : '')) : ('FALHA: ' + (r.error || ''));
+  Logger.log(txt);
+  try { comLock(function() { pmCfgSet_('PM_ULTIMA_EXECUCAO', agoraTxt_() + ' — ' + txt, 'Último resultado da geração automática de preventivas'); return { ok: true }; }); } catch (e) {}
 }
 
 // Rode UMA vez no editor: instala o gatilho diário (5h). Idempotente: remove o anterior do mesmo nome.
 function pmCriarTriggerPreventivas() {
-  if (!PM_GERACAO_AUTOMATICA) { Logger.log('Não instalado: PM_GERACAO_AUTOMATICA está false (fase de teste). Mude para true e publique antes.'); return; }
+  // Alternativa de editor ao botão "Liberar" do painel (mesmo efeito: instala o gatilho e liga a flag). Só use se o painel pedir autorização.
+  pmInstalarTrigger_();
+  comLock(function() { pmCfgSet_('PM_GERACAO_AUTOMATICA', 'Sim', 'Geração automática de O.S. preventivas (Sim/Nao)'); pmCfgSet_('PM_LIBERADO_POR', 'editor em ' + agoraTxt_(), 'Quem liberou a geração automática'); return { ok: true }; });
+  Logger.log('Gatilho diário de O.S. preventivas instalado (5h) e geração automática LIGADA.');
+}
+function pmInstalarTrigger_() {
   ScriptApp.getProjectTriggers().forEach(function(t) { if (t.getHandlerFunction() === 'pmGerarOSDiaria') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('pmGerarOSDiaria').timeBased().everyDays(1).atHour(5).inTimezone(PM_TZ).create();
-  Logger.log('Gatilho diário de O.S. preventivas instalado (5h).');
+}
+function pmRemoverTrigger_() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function(t) { if (t.getHandlerFunction() === 'pmGerarOSDiaria') { ScriptApp.deleteTrigger(t); n++; } });
+  return n;
 }
 
 // ── Limpeza dos dados de TESTE de preventiva (só enquanto PM_GERACAO_AUTOMATICA = false) ──
@@ -3158,10 +3182,12 @@ function pmLimpezaCalc_(pl, ord, ex) {
   return { pl: rPL, ord: rOrd, ex: rEx };
 }
 function pmLimparTeste_(real) {
-  if (PM_GERACAO_AUTOMATICA) return { ok: false, error: 'Bloqueado: o sistema já está liberado (PM_GERACAO_AUTOMATICA = true).' };
+  if (pmLiberado_()) return { ok: false, error: 'Bloqueado: a geração automática já está liberada. Pause-a antes de limpar.' };
   return comLock(function() {
     var shP = getSheet('planejadas'), shO = getSheet('ordens'), shE = getSheet('execItens');
-    var c = pmLimpezaCalc_(shP.getDataRange().getValues(), shO.getDataRange().getValues(), shE.getDataRange().getValues());
+    var dE = shE.getDataRange().getValues();
+    var c = pmLimpezaCalc_(shP.getDataRange().getValues(), shO.getDataRange().getValues(), dE);
+    var fotos = pmFotosDeLinhas_(dE, c.ex);
     if (real) {
       [[shE, c.ex], [shO, c.ord], [shP, c.pl]].forEach(function(par) {
         par[1].slice().sort(function(a, b) { return b - a; }).forEach(function(n) {
@@ -3169,12 +3195,226 @@ function pmLimparTeste_(real) {
         });
       });
     }
-    return { ok: true, real: !!real, planejadas: c.pl.length, executadas: c.ord.length, execItens: c.ex.length };
+    var apagadas = 0;
+    if (real) fotos.forEach(function(u) {
+      try { DriveApp.getFileById(u.split('/d/')[1].split('/')[0]).setTrashed(true); apagadas++; } catch (e) {}
+    });
+    return { ok: true, real: !!real, planejadas: c.pl.length, executadas: c.ord.length, execItens: c.ex.length, fotos: fotos.length, fotosLixeira: apagadas };
   });
+}
+// Puro. Fotos (URLs do Drive, sem repetir) das linhas de ExecucaoItens indicadas (n° de linha 1-based, cabeçalho = 1).
+function pmFotosDeLinhas_(dados, linhas) {
+  var iF = dados.length ? dados[0].indexOf('Foto_URL') : -1, vistos = {}, out = [];
+  if (iF < 0) return out;
+  linhas.forEach(function(n) {
+    pmFotosLista_(dados[n - 1][iF]).forEach(function(u) { if (!own_(vistos, u)) { vistos[u] = 1; out.push(u); } });
+  });
+  return out;
 }
 function pmLimparTestePreview() { Logger.log(JSON.stringify(pmLimparTeste_(false))); }
 function pmLimparTesteApagar() { var r = pmLimparTeste_(true); Logger.log(JSON.stringify(r)); logGravacao('editor', 'pmLimparTeste', 'planejadas', '', r.ok ? 'sucesso' : 'falha', r.error || JSON.stringify(r)); }
 
+
+
+// ═════════════════════════════════════════════════════════════════
+// v26 — Ferramentas exclusivas do login "admin", ativos ocultos, liberação das preventivas
+// ═════════════════════════════════════════════════════════════════
+function pmEhSuper_(sess) { return !!sess && sess.tipo === P_ADM && String(sess.login || '').trim().toLowerCase() === 'admin'; }
+
+function pmCfgGet_(chave) {
+  var v = '';
+  Repo.listar('configuracoes').forEach(function(x) { if (String(x.Chave).trim() === chave) v = String(x.Valor === undefined || x.Valor === null ? '' : x.Valor); });
+  return v;
+}
+// Só dentro de comLock. Atualiza a ÚLTIMA linha da chave ou cria uma.
+function pmCfgSet_(chave, valor, desc) {
+  var sh = getSheet('configuracoes'), data = sh.getDataRange().getValues(), h = data[0];
+  var iC = h.indexOf('Chave'), iV = h.indexOf('Valor'), iD = h.indexOf('Descricao'), iA = h.indexOf('Atualizado_Em'), alvo = -1;
+  for (var i = 1; i < data.length; i++) if (String(data[i][iC]).trim() === chave) alvo = i + 1;
+  var agora = new Date().toISOString();
+  if (alvo > 0) {
+    sh.getRange(alvo, iV + 1).setValue(valor);
+    if (iA >= 0) sh.getRange(alvo, iA + 1).setValue(agora);
+  } else {
+    var linha = h.map(function(c) { return c === 'Chave' ? chave : c === 'Valor' ? valor : c === 'Descricao' ? (desc || '') : c === 'Atualizado_Em' ? agora : ''; });
+    sh.appendRow(linha);
+  }
+}
+
+// ── Ativos ocultos (só some das telas de preventiva; não afeta abertura de O.S.) ──
+function pmOcultosLer_() {
+  var raw = pmCfgGet_('PM_ATIVOS_OCULTOS'), o = {};
+  if (!raw) return o;
+  try { var j = JSON.parse(raw); if (j && typeof j === 'object' && !Array.isArray(j)) o = j; } catch (e) {}
+  return o;
+}
+// Puro. d = { ids:[...], ocultar:bool, motivo? } | { todos:true, ocultar:false }.
+function pmOcultarCalc_(atual, d, maquinasRows, planosRows, quem, quando) {
+  var novo = {}; Object.keys(atual).forEach(function(k) { novo[k] = atual[k]; });
+  if (d && d.todos === true && d.ocultar === false) { var n = Object.keys(novo).length; return { ok: true, ocultos: {}, alterados: n }; }
+  if (!d || !Array.isArray(d.ids) || !d.ids.length || d.ids.length > 300) return vErro_('Lista de ativos inválida (1 a 300).');
+  if (typeof d.ocultar !== 'boolean') return vErro_('Informe ocultar true/false.');
+  var existe = {}; maquinasRows.forEach(function(m) { existe[String(m.ID_Maquina).trim()] = 1; });
+  var comPlano = {}; planosRows.forEach(function(p) { if (ativoSim_(p.Ativo)) comPlano[String(p.ID_Maquina).trim()] = 1; });
+  var motivo = String(d.motivo === undefined || d.motivo === null ? '' : d.motivo).replace(/\s+/g, ' ').trim().slice(0, 80);
+  var alt = 0, bloqueados = [];
+  for (var i = 0; i < d.ids.length; i++) {
+    var id = String(d.ids[i]).trim();
+    if (!id || !own_(existe, id)) return vErro_('Ativo não existe: ' + id);
+    if (d.ocultar) {
+      if (own_(comPlano, id)) { bloqueados.push(id); continue; }
+      if (!own_(novo, id)) alt++;
+      novo[id] = { motivo: motivo, por: quem || '', em: quando || '' };
+    } else if (own_(novo, id)) { delete novo[id]; alt++; }
+  }
+  if (bloqueados.length && !alt) return vErro_('Ativo com plano ativo não pode ser ocultado: ' + bloqueados.join(', ') + '. Desative o plano antes.');
+  return { ok: true, ocultos: novo, alterados: alt, bloqueados: bloqueados };
+}
+function pmOcultar(sess, d) {
+  var res = comLock(function() {
+    var r = pmOcultarCalc_(pmOcultosLer_(), d, Repo.listar('maquinas'), Repo.listar('planosPM'), sess ? sess.nome : '', agoraTxt_());
+    if (!r.ok) return r;
+    pmCfgSet_('PM_ATIVOS_OCULTOS', JSON.stringify(r.ocultos), 'Ativos ocultos das telas de preventiva (JSON)');
+    return { ok: true, alterados: r.alterados, bloqueados: r.bloqueados || [], ocultos: r.ocultos };
+  });
+  logGravacao(sess ? sess.nome : '', 'pmOcultar', 'configuracoes', '', res.ok ? 'sucesso' : 'falha', res.error || (res.alterados + ' ativo(s)'));
+  return res;
+}
+
+// ── Painel do admin: prévia → confirmação digitada → execução ──
+var PM_FRASES_ = { limpar_testes: 'APAGAR TESTE', apagar_modelo: 'APAGAR ITENS', liberar: 'LIBERAR', pausar: 'PAUSAR' };
+
+// Puro. ctx = { limpeza:{pl,ord,ex}, colsFalta:[], planos:[...], itens:[...], exec:n, simulacao:{novas,amostra}, trigger:bool }.
+function pmProntidaoCalc_(ctx) {
+  var bloq = [], av = [], ok = [];
+  var nTeste = ctx.limpeza.pl.length + ctx.limpeza.ord.length + ctx.limpeza.ex.length;
+  if (nTeste) bloq.push('Ainda há dados de teste (' + ctx.limpeza.pl.length + ' O.S. planejada(s), ' + ctx.limpeza.ord.length + ' executada(s), ' + ctx.limpeza.ex.length + ' linha(s) de execução). Use “Limpar testes de execução”.'); else ok.push('Nenhum dado de teste de execução.');
+  if (ctx.colsFalta.length) bloq.push('Faltam colunas no banco (' + ctx.colsFalta.join(', ') + '). Rode pmCriarAbas().'); else ok.push('Colunas do banco conferem.');
+  var ativos = ctx.planos.filter(function(p) { return ativoSim_(p.Ativo); });
+  if (!ativos.length) bloq.push('Nenhum plano ativo de manutenção.'); else ok.push(ativos.length + ' plano(s) ativo(s).');
+  var aprov = {}, rasc = {};
+  ctx.itens.forEach(function(i) {
+    if (!ativoSim_(i.Ativo)) return;
+    var m = String(i.Modelo).trim(), st = pmStatusItem_(i.Status);
+    if (st === 'Aprovado') aprov[m] = (aprov[m] || 0) + 1; else rasc[m] = (rasc[m] || 0) + 1;
+  });
+  var usados = {}; ativos.forEach(function(p) { usados[String(p.Modelo).trim()] = 1; });
+  var semAprov = Object.keys(usados).filter(function(m) { return !aprov[m]; });
+  var comRasc = Object.keys(usados).filter(function(m) { return rasc[m]; });
+  if (semAprov.length) av.push(semAprov.length + ' modelo(s) em uso sem item aprovado: ' + semAprov.slice(0, 5).join('; ') + (semAprov.length > 5 ? '…' : '') + ' (a O.S. sai com checklist vazio).');
+  if (comRasc.length) av.push(comRasc.length + ' modelo(s) em uso ainda com item em Rascunho/Revisão (não entram no checklist).');
+  if (ctx.simulacao.novas > PM_OS_MAX_POR_RODADA) av.push('A 1ª rodada criaria ' + ctx.simulacao.novas + ' O.S.; o limite por rodada é ' + PM_OS_MAX_POR_RODADA + ' (o resto sai nos dias seguintes).');
+  return { pronto: bloq.length === 0, bloqueios: bloq, avisos: av, ok: ok };
+}
+
+function pmAdminContexto_() {
+  var shP = getSheet('planejadas'), shO = getSheet('ordens'), shE = getSheet('execItens');
+  var limpeza = pmLimpezaCalc_(shP.getDataRange().getValues(), shO.getDataRange().getValues(), shE.getDataRange().getValues());
+  var falta = [];
+  [['modelosItens', SCHEMAS.ModelosItens], ['planejadas', ['PL_Numero', 'PM_Chave']]].forEach(function(p) { falta = falta.concat(cabecalho_(getSheet(p[0]), p[1]).falta); });
+  var prev = pmPrevisao_(PM_OS_ANTECEDENCIA, pmSomaDias_(pmHoje_(), -PM_OS_JANELA_ATRASO)), novas = [];
+  if (prev.ok) novas = pmGerarOSCalc_(prev.itens, Repo.listar('planejadas'));
+  var trig = false;
+  try { ScriptApp.getProjectTriggers().forEach(function(t) { if (t.getHandlerFunction() === 'pmGerarOSDiaria') trig = true; }); } catch (e) {}
+  return { limpeza: limpeza, colsFalta: falta, planos: Repo.listar('planosPM'), itens: Repo.listar('modelosItens'), trigger: trig,
+           simulacao: { novas: novas.length, amostra: novas.slice(0, 8).map(function(o) { return o.Descricao_Planejada + ' (prazo ' + o.Prazo_Limite + ')'; }), erro: prev.ok ? '' : (prev.error || '') } };
+}
+
+function pmAdminEstado_() {
+  var ctx = pmAdminContexto_(), lib = pmLiberado_();
+  return { ok: true, liberado: lib, trigger: ctx.trigger, liberadoPor: pmCfgGet_('PM_LIBERADO_POR'), ultimaExecucao: pmCfgGet_('PM_ULTIMA_EXECUCAO'),
+           prontidao: pmProntidaoCalc_(ctx), simulacao: ctx.simulacao,
+           testes: { planejadas: ctx.limpeza.pl.length, executadas: ctx.limpeza.ord.length, execItens: ctx.limpeza.ex.length } };
+}
+
+function pmModeloLinhas_(itensRows, modelo) {
+  var alvo = normLower_(modelo).replace(/\s+/g, ' ').trim(), n = 0;
+  itensRows.forEach(function(r) { if (normLower_(r.Modelo).replace(/\s+/g, ' ').trim() === alvo) n++; });
+  return n;
+}
+
+// Prévia: devolve o que SERÁ feito, um token (5 min) e a frase que o admin tem de digitar.
+function pmAdminPreview(sess, d) {
+  var acao = String(d && d.acao || '');
+  if (!own_(PM_FRASES_, acao)) return vErro_('Ação inválida.');
+  var info = { ok: true, acao: acao, frase: PM_FRASES_[acao] }, lib = pmLiberado_(), modelo = '';
+  if (acao === 'limpar_testes') {
+    if (lib) return vErro_('Bloqueado: a geração automática está liberada. Pause-a antes.');
+    var c = pmLimparTeste_(false); if (!c.ok) return c;
+    info.contagem = { planejadas: c.planejadas, executadas: c.executadas, execItens: c.execItens, fotos: c.fotos };
+  } else if (acao === 'apagar_modelo') {
+    if (lib) return vErro_('Bloqueado: a geração automática está liberada. Pause-a antes.');
+    modelo = String(d.modelo || '').trim(); if (!modelo) return vErro_('Informe o modelo.');
+    var itens = Repo.listar('modelosItens'), n = pmModeloLinhas_(itens, modelo);
+    if (!n) return vErro_('Modelo sem itens.');
+    var alvo = normLower_(modelo).replace(/\s+/g, ' ').trim(), ex = 0;
+    Repo.listar('execItens').forEach(function(r) { if (normLower_(r.Modelo).replace(/\s+/g, ' ').trim() === alvo) ex++; });
+    if (ex) return vErro_('Este modelo já tem ' + ex + ' linha(s) de execução. Rode “Limpar testes de execução” primeiro.');
+    var pl = 0; Repo.listar('planosPM').forEach(function(p) { if (ativoSim_(p.Ativo) && normLower_(p.Modelo).replace(/\s+/g, ' ').trim() === alvo) pl++; });
+    info.contagem = { itens: n, planosAtivos: pl }; info.modelo = modelo;
+  } else if (acao === 'liberar') {
+    if (lib) return vErro_('Já está liberado.');
+    var est = pmAdminEstado_(); if (!est.prontidao.pronto) return { ok: false, code: 'VALIDATION', error: 'Há pendências que impedem a liberação.', estado: est };
+    info.contagem = { simulacao: est.simulacao.novas };
+  } else if (acao === 'pausar') {
+    if (!lib) return vErro_('Já está pausado.');
+  }
+  var tk = Utilities.getUuid().replace(/-/g, '');
+  CacheService.getScriptCache().put('pmadm_' + tk, JSON.stringify({ acao: acao, modelo: modelo, c: info.contagem || {}, login: sess.login }), 300);
+  info.token = tk;
+  return info;
+}
+
+function pmAdminExecutar(sess, d) {
+  var acao = String(d && d.acao || ''), tk = String(d && d.token || '');
+  if (!own_(PM_FRASES_, acao) || !/^[0-9a-f]{32}$/.test(tk)) return vErro_('Pedido inválido. Abra a prévia de novo.');
+  var cache = CacheService.getScriptCache(), raw = cache.get('pmadm_' + tk);
+  if (!raw) return vErro_('A confirmação expirou (5 min). Abra a prévia de novo.');
+  var t; try { t = JSON.parse(raw); } catch (e) { return vErro_('Confirmação inválida.'); }
+  if (t.acao !== acao || String(t.login) !== String(sess.login)) return vErro_('Confirmação não confere com a ação.');
+  if (String(d.frase || '').trim() !== PM_FRASES_[acao]) return vErro_('Frase de confirmação incorreta. Digite exatamente: ' + PM_FRASES_[acao]);
+  if (acao === 'apagar_modelo' && String(d.modelo || '').trim() !== t.modelo) return vErro_('Modelo não confere com a prévia.');
+  cache.remove('pmadm_' + tk); // uso único
+  var res;
+  if (acao === 'limpar_testes') {
+    var c = pmLimparTeste_(false);
+    if (!c.ok) return c;
+    if (c.planejadas !== t.c.planejadas || c.executadas !== t.c.executadas || c.execItens !== t.c.execItens) return vErro_('Os dados mudaram desde a prévia. Nada foi apagado; abra a prévia de novo.');
+    res = pmLimparTeste_(true);
+  } else if (acao === 'apagar_modelo') {
+    res = comLock(function() {
+      if (pmLiberado_()) return vErro_('Bloqueado: a geração automática está liberada.');
+      var sh = getSheet('modelosItens'), data = sh.getDataRange().getValues(), h = data[0], iM = h.indexOf('Modelo');
+      var alvo = normLower_(t.modelo).replace(/\s+/g, ' ').trim(), linhas = [];
+      for (var i = 1; i < data.length; i++) if (normLower_(data[i][iM]).replace(/\s+/g, ' ').trim() === alvo) linhas.push(i + 1);
+      if (linhas.length !== t.c.itens) return vErro_('Os itens mudaram desde a prévia (' + linhas.length + ' ≠ ' + t.c.itens + '). Nada foi apagado.');
+      var ex = 0; Repo.listar('execItens').forEach(function(r) { if (normLower_(r.Modelo).replace(/\s+/g, ' ').trim() === alvo) ex++; });
+      if (ex) return vErro_('O modelo ganhou execuções. Nada foi apagado.');
+      linhas.sort(function(a, b) { return b - a; }).forEach(function(n) { try { sh.deleteRow(n); } catch (e) { sh.getRange(n, 1, 1, sh.getLastColumn()).clearContent(); } });
+      return { ok: true, apagados: linhas.length, modelo: t.modelo };
+    });
+  } else if (acao === 'liberar') {
+    var est = pmAdminEstado_();
+    if (!est.prontidao.pronto) return { ok: false, code: 'VALIDATION', error: 'Há pendências que impedem a liberação.', estado: est };
+    try { pmInstalarTrigger_(); }
+    catch (e) { return vErro_('Não consegui criar o gatilho (' + e + '). Se for autorização, rode pmCriarTriggerPreventivas() uma vez no editor do Apps Script e aceite as permissões.'); }
+    res = comLock(function() {
+      pmCfgSet_('PM_GERACAO_AUTOMATICA', 'Sim', 'Geração automática de O.S. preventivas (Sim/Nao)');
+      pmCfgSet_('PM_LIBERADO_POR', sess.nome + ' em ' + agoraTxt_(), 'Quem liberou a geração automática');
+      return { ok: true, liberado: true };
+    });
+    if (!res.ok) { try { pmRemoverTrigger_(); } catch (e2) {} }
+  } else if (acao === 'pausar') {
+    var rem = 0; try { rem = pmRemoverTrigger_(); } catch (e3) { return vErro_('Não consegui remover o gatilho (' + e3 + ').'); }
+    res = comLock(function() {
+      pmCfgSet_('PM_GERACAO_AUTOMATICA', 'Nao', 'Geração automática de O.S. preventivas (Sim/Nao)');
+      pmCfgSet_('PM_LIBERADO_POR', 'pausado por ' + sess.nome + ' em ' + agoraTxt_(), 'Quem liberou a geração automática');
+      return { ok: true, liberado: false, gatilhosRemovidos: rem };
+    });
+  }
+  logGravacao(sess.nome, 'pmAdmin:' + acao, 'planejadas', t.modelo || '', res && res.ok ? 'sucesso' : 'falha', (res && (res.error || JSON.stringify(res))) || '');
+  return res;
+}
 
 // Pós-checklist: conclui a PL da ocorrência (cria se não existir). Idempotente.
 function pmConcluirOSDoPlano_(sess, d, chave, canon, feitaEm, res, fotos) {

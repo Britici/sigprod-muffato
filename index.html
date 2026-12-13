@@ -331,7 +331,7 @@
    <!-- PLANOS PM (v22) -->
    <div class="pg" id="pg-planos-pm">
     <div class="ph">
-     <div class="pt"><small>PCM</small>Planos de Manutenção</div>
+     <div class="pt"><small>PCM</small>Manutenção Preventiva</div>
      <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn btn-sm btn-gh" onclick="pmPlanosAbrir_(true)">🔄 Atualizar</button>
      </div>
@@ -791,17 +791,18 @@
   <script src="js/modais-helpers.js?v=202608261950"></script>
   <script src="js/utils-offline.js?v=202610171700"></script>
   <script src="js/dashboard.js?v=202611211000"></script>
-  <script src="js/os-planejadas.js?v=202612102100"></script>
+  <script src="js/os-planejadas.js?v=202612131200"></script>
   <script src="js/os-executadas.js?v=202608261950"></script>
   <script src="js/abertura-os.js?v=202610231800"></script>
   <script src="js/inspecao.js?v=202611211000"></script>
   <script src="js/ativos.js?v=202608261950"></script>
   <script src="js/usuarios.js?v=202608261950"></script>
-  <script src="js/planos-pm.js?v=202612101900"></script>
-<script src="js/pm-checklist.js?v=202612111700"></script>
+  <script src="js/planos-pm.js?v=202612131200"></script>
+  <script src="js/pm-admin.js?v=202612131200"></script>
+<script src="js/pm-checklist.js?v=202612131200"></script>
   <script src="js/racr.js?v=202608261950"></script>
   <script src="js/modulo-compras-solicitacao.js?v=202610171000"></script>
-  <script src="js/modulo-compras-acompanhamento.js?v=202610171000"></script>
+  <script src="js/modulo-compras-acompanhamento.js?v=202612131200"></script>
   <script src="js/manuais-senhas.js?v=202608261950"></script>
   
 <script>
@@ -1027,11 +1028,11 @@ const NAV = [
   { id:'abertura',       ic:'🔧', lbl:'Abertura de O.S.'      },
   { id:'inspecao',       ic:'🔍', lbl:'Inspeção Diária'     },
   { id:'pcm', ic:'📋', lbl:'PCM', sub:[
-      { id:'compras-solicitacao',    ic:'🛒', lbl:'Solicitação de Compras'},
-      { id:'compras-acompanhamento', ic:'📦', lbl:'Acompanhamento de Compras'},
+      { id:'planos-pm',              ic:'🗂️', lbl:'Manutenção Preventiva'},
       { id:'planejamento',           ic:'📋', lbl:'Planejamento de O.S.' },
       { id:'analise-causa-raiz',     ic:'📊', lbl:'Análise Causa Raiz'},
-      { id:'planos-pm',              ic:'🗂️', lbl:'Planos de Manutenção'},
+      { id:'compras-acompanhamento', ic:'📦', lbl:'Acompanhamento de Compras'},
+      { id:'compras-solicitacao',    ic:'🛒', lbl:'Solicitação de Compras'},
     ]
   },
   { id:'solicitacao',    ic:'📣', lbl:'Solicitação de O.S.', dot:true },
@@ -1048,7 +1049,7 @@ const LBLS = {
   'analise-causa-raiz':'PCM — Análise de Causa Raiz',
   solicitacao:'Solicitação de O.S.', inspecao:'Inspeção Diária',
   ativos:'Ativos', usuarios:'Usuários', 'manuais-senhas':'Manuais e Senhas',
-  'planos-pm':'PCM — Planos de Manutenção',
+  'planos-pm':'PCM — Manutenção Preventiva',
   'compras-solicitacao':'PCM — Solicitação de Compras',
   'compras-acompanhamento':'PCM — Acompanhamento de Compras'
 };
