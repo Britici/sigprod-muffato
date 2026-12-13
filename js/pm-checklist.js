@@ -158,7 +158,7 @@ function pmcRender_() {
   var travada = d.finalizada && d.osConcluida;
   h += '<div class="card"><div class="card-t">Dados da Preventiva</div><div class="fg-row">' +
     '<div class="fg"><label>Sala / Local</label><input readonly value="' + pmcEsc_(d.sala) + '"></div>' +
-    '<div class="fg"><label>Máquina / Ativo</label><input readonly value="' + pmcEsc_(d.maquina + (d.tag ? ' (' + d.tag + ')' : '')) + '"></div>' +
+    '<div class="fg"><label>Ativo</label><input readonly value="' + pmcEsc_(d.maquina + (d.tag ? ' (' + d.tag + ')' : '')) + '"></div>' +
     '<div class="fg"><label>Modelo de Manutenção</label><input readonly value="' + pmcEsc_((d.modelos || []).join(', ')) + '"></div>' +
     '<div class="fg"><label>Periodicidade</label><input readonly value="' + pmcEsc_(PMC_FREQ[d.freq] || d.freq) + '"></div>' +
     '<div class="fg"><label>Vencimento / tolerância até</label><input readonly value="' + pmcEsc_(pmcFd_(d.venc) + ' / ' + pmcFd_(d.tolAte)) + '"></div>' +
@@ -253,7 +253,7 @@ function pmcHtmlImpressao_(d, emitidoEm) {
     });
     return '<h2>' + pmcEsc_(g) + '</h2><table><thead><tr><th style="width:38%">Tarefa</th><th class="c">OK</th><th class="c">Reparado<br>OK</th><th class="c">NOK</th><th class="c">N/A</th><th>Materiais / Observações</th></tr></thead><tbody>' + linhas + '</tbody></table>';
   }).join('');
-  var infos = [['Máquina', d.maquina], ['Tag', d.tag], ['Sala', d.sala], ['Periodicidade', freq],
+  var infos = [['Ativo', d.maquina], ['Tag', d.tag], ['Sala', d.sala], ['Periodicidade', freq],
     ['Vencimento', pmcFd_(d.venc)], ['O.S.', d.os || ''], ['Modelo', (d.modelos || []).join(', ')], ['Data execução', '___/___/______'],
     ['Manutentor', ''], ['Hora início', '___:___'], ['Hora fim', '___:___']];
   var grid = infos.map(function (p, i) { return '<div class="ib' + (i === 8 || i === 6 ? ' w2' : '') + '"><div class="il">' + pmcEsc_(p[0]) + '</div><div class="iv">' + (p[1] ? pmcEsc_(p[1]) : '&nbsp;') + '</div></div>'; }).join('');

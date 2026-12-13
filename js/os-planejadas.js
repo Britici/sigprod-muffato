@@ -298,9 +298,9 @@ function renderPrevPanel_() {
 
   const pcm = (typeof ehPCM_ === 'function' && typeof CU !== 'undefined' && ehPCM_(CU));
   const link = pcm
-    ? '<span><button class="btn btn-sm btn-gh" onclick="pmGerarOSAgora_()">Gerar O.S. agora</button> <button class="btn btn-sm btn-gh" onclick="showPage(\'planos-pm\')">Abrir Planos de Manutenção</button></span>' : '';
+    ? '<span><button class="btn btn-sm btn-gh" onclick="pmGerarOSAgora_()">Gerar O.S. agora</button> <button class="btn btn-sm btn-gh" onclick="showPage(\'planos-pm\')">Abrir Manutenção Preventiva</button></span>' : '';
   const cab = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px">' +
-    '<strong>Vencimentos dos Planos de Manutenção</strong> <span style="font-size:12px;color:var(--txt2)">(clique na linha para abrir o plano)</span>' + link + '</div>';
+    '<strong>Vencimentos da Manutenção Preventiva</strong> <span style="font-size:12px;color:var(--txt2)">(clique na linha para abrir o plano)</span>' + link + '</div>';
   let corpo = '';
   const r = pmPrev;
   if (!r) {
@@ -308,7 +308,7 @@ function renderPrevPanel_() {
   } else if (!r.ok) {
     corpo = '<div style="color:var(--red)">Erro: ' + _escPl(r.error || 'sem resposta do servidor') + '</div>';
   } else if (!r.planosAtivos) {
-    corpo = '<div style="color:var(--txt2)">Nenhum plano ativo ainda. Os planos das máquinas são criados em PCM → Planos de Manutenção.</div>';
+    corpo = '<div style="color:var(--txt2)">Nenhum plano ativo ainda. Os planos dos ativos são criados em PCM → Manutenção Preventiva.</div>';
   } else {
     const s = r.resumo || {};
     const chip = (t, n) => '<span style="margin-right:14px"><strong>' + (Number(n) || 0) + '</strong> ' + t + '</span>';
@@ -319,7 +319,7 @@ function renderPrevPanel_() {
     const MAX = 40;
     if (itens.length) {
       corpo += '<div style="max-height:260px;overflow:auto"><table style="width:100%;font-size:13px"><thead><tr>' +
-        '<th style="text-align:left">O.S.</th><th style="text-align:left">Situação</th><th style="text-align:left">Sala</th><th style="text-align:left">Máquina</th>' +
+        '<th style="text-align:left">O.S.</th><th style="text-align:left">Situação</th><th style="text-align:left">Sala</th><th style="text-align:left">Ativo</th>' +
         '<th style="text-align:left">Tag</th><th style="text-align:left">Frequência</th><th style="text-align:left">Vencimento</th><th style="text-align:left">Tolerância até</th></tr></thead><tbody>' +
         itens.slice(0, MAX).map(i => '<tr' + (i.situacao !== 'absorvida' && typeof pmcAbrir_ === 'function' ? ' style="cursor:pointer" title="Abrir o plano" onclick="pmcAbrir_(\'' + _escPl(i.chave) + '\')"' : '') + '><td>' + _escPl((((typeof db !== 'undefined' && db.planejadas) || []).find(p => p.pmChave === i.chave) || {}).numero || '—') + '</td><td>' + _escPl(PM_PREV_SIT[i.situacao] || i.situacao) + '</td><td>' + _escPl(i.sala) + '</td><td>' + _escPl(i.maquina) +
           '</td><td>' + _escPl(i.tag) + '</td><td>' + _escPl(PM_PREV_FREQ[i.freq] || i.freq) + '</td><td>' + _escPl(fd(i.venc)) + '</td><td>' + _escPl(fd(i.tolAte)) + '</td></tr>').join('') +
@@ -329,7 +329,7 @@ function renderPrevPanel_() {
       corpo += '<div style="color:var(--txt2)">Nada vencendo no período.</div>';
     }
     if (r.truncado) corpo += '<div style="color:var(--txt2);font-size:12px;margin-top:4px">Lista cortada pelo servidor (muitos itens).</div>';
-    if ((r.avisos || []).length) corpo += '<div style="color:var(--txt2);font-size:12px;margin-top:6px">' + r.avisos.length + ' aviso(s) nos planos: veja em Planos de Manutenção.</div>';
+    if ((r.avisos || []).length) corpo += '<div style="color:var(--txt2);font-size:12px;margin-top:6px">' + r.avisos.length + ' aviso(s) nos planos: veja em Manutenção Preventiva.</div>';
   }
   corpo += '<div style="color:var(--txt2);font-size:12px;margin-top:8px">Só consulta: a geração das O.S. a partir dos planos ainda não está ativa.</div>';
   el.innerHTML = cab + corpo;
