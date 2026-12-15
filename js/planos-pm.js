@@ -539,6 +539,7 @@ function pmModeloModal_() {
       <div style="font-size:13px;font-weight:700;margin-bottom:6px">🔒 Somente administrador (admin)</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm btn-gh" onclick="pmaPedir_('limpar_testes')">🧹 Limpar testes de execução</button>
+        <button class="btn btn-sm btn-gh" onclick="pmaRenomear_()">✏ Renomear modelo</button>
         <button class="btn btn-sm btn-gh" onclick="pmaPedir_('apagar_modelo', PM.modelo.nome)">🗑 Apagar itens deste modelo</button>
         <button class="btn btn-sm btn-gh" onclick="pmaLiberacaoAbrir_()">🚀 Liberação das preventivas</button></div></div>` : ''}`, 820);
   document.getElementById('pm-m-fst').value = PM.filtroStatus;

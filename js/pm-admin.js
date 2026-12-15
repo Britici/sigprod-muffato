@@ -88,6 +88,8 @@ async function pmaMostrar_(id) {
 
 // ── Painel do administrador ──
 var PMA_TEXTO = {
+  renomear_modelo: { titulo: 'Renomear modelo', cor: 'var(--org)',
+    explica: function (c, m) { return 'Renomear <b>' + pmaEsc_(m) + '</b> para <b>' + pmaEsc_(PM.adm.novo) + '</b>: ' + (c.modelosItens || 0) + ' item(ns), ' + (c.planosPM || 0) + ' plano(s), ' + (c.execItens || 0) + ' linha(s) de execução e ' + (c.maquinas || 0) + ' ativo(s). Se a sua planilha de itens ainda tiver o nome antigo, corrija-a também: reimportar traria o nome velho de volta.'; } },
   limpar_testes: { titulo: 'Limpar testes de execução', cor: 'var(--red)',
     explica: function (c) { return 'Será APAGADO em definitivo: <b>' + c.planejadas + '</b> O.S. planejada(s) de preventiva (e corretivas abertas por checklist), <b>' + c.executadas + '</b> O.S. executada(s) geradas por elas e <b>' + c.execItens + '</b> linha(s) de execução dos itens, e as <b>' + (c.fotos || 0) + '</b> foto(s) do plano serão enviadas para a lixeira do Drive (30 dias para recuperar lá). Os planos, os modelos e os itens NÃO são tocados. No sistema não dá para desfazer.'; } },
   apagar_modelo: { titulo: 'Apagar itens do modelo', cor: 'var(--red)',
@@ -98,12 +100,18 @@ var PMA_TEXTO = {
     explica: function () { return 'O gatilho diário será removido e a geração automática ficará DESLIGADA. As O.S. já criadas continuam como estão. Você pode liberar de novo depois.'; } }
 };
 
-async function pmaPedir_(acao, modelo) {
-  var r = await pmChamar_({ action: 'pmAdminPreview', acao: acao, modelo: modelo || '' });
+async function pmaRenomear_() {
+  var atual = PM.modelo.nome, novo = prompt('Novo nome do modelo (até 60 caracteres):', atual);
+  if (novo === null) return;
+  await pmaPedir_('renomear_modelo', atual, novo);
+}
+
+async function pmaPedir_(acao, modelo, novo) {
+  var r = await pmChamar_({ action: 'pmAdminPreview', acao: acao, modelo: modelo || '', novo: novo || '' });
   if (!r) return;
   if (!r.ok) { if (r.estado) pmaLiberacaoHtml_(r.estado); return; }
   var T = PMA_TEXTO[acao];
-  PM.adm = { acao: acao, modelo: modelo || '', token: r.token, frase: r.frase };
+  PM.adm = { acao: acao, modelo: modelo || '', novo: r.novo || '', token: r.token, frase: r.frase };
   pmModal_('m-pma-conf', '⚠ ' + T.titulo, '<div style="font-size:15px;line-height:1.5;margin-bottom:12px">' + T.explica(r.contagem || {}, modelo) + '</div>' +
     '<div class="fg"><label>Para confirmar, digite exatamente: <b>' + pmaEsc_(r.frase) + '</b></label><input type="text" id="pma-frase" autocomplete="off" oninput="pmaFraseOk_()"></div>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn btn-p" onclick="pmFechar_(\'m-pma-conf\')">Cancelar</button>' +
@@ -119,7 +127,9 @@ async function pmaConfirmar_() {
   if (!r || !r.ok) { if (r && r.estado) pmaLiberacaoHtml_(r.estado); return; }
   pmFechar_('m-pma-conf'); PM.adm = null;
   pmToast_(a.acao === 'liberar' ? 'Geração automática LIBERADA.' : a.acao === 'pausar' ? 'Geração automática pausada.' : 'Feito.', 'ok', 6000);
-  if (await pmRecarregar_()) { pmRender_(); if (PM.modelo && a.acao === 'apagar_modelo') pmFechar_('m-pm-modelo'); }
+  if (await pmRecarregar_()) { pmRender_(); if (PM.modelo && (a.acao === 'apagar_modelo' || a.acao === 'renomear_modelo')) pmFechar_('m-pm-modelo'); }
+  if (a.acao === 'renomear_modelo' && typeof PREV_MODELOS_CACHE !== 'undefined') PREV_MODELOS_CACHE = null;
+  if (a.acao === 'renomear_modelo') (db.maquinas || []).forEach(function (m) { if (pmNorm_(m.modeloPadrao) === pmNorm_(a.modelo)) m.modeloPadrao = a.novo; });
   if (a.acao === 'liberar' || a.acao === 'pausar') pmaLiberacaoAbrir_();
 }
 
