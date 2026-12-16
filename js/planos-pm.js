@@ -159,7 +159,7 @@ function pmMaq_(id) { return (db.maquinas || []).find(m => m.id === id) || null;
 function pmFmtData_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? String(s).slice(8, 10) + '/' + String(s).slice(5, 7) + '/' + String(s).slice(0, 4) : ''; }
 
 // Versão que o Apps Script PRECISA ter. Se o servidor publicado for mais antigo, as telas novas dão "Ação inválida".
-const PM_BUILD_ESPERADO = 'v27.1';
+const PM_BUILD_ESPERADO = 'v27.2';
 
 // ── Página ──────────────────────────────────────────────────────────────────
 async function pmPlanosAbrir_(forcar) {
