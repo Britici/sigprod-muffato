@@ -158,6 +158,9 @@ function pmFechar_(id) { const el = document.getElementById(id); if (el) { el.cl
 function pmMaq_(id) { return (db.maquinas || []).find(m => m.id === id) || null; }
 function pmFmtData_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? String(s).slice(8, 10) + '/' + String(s).slice(5, 7) + '/' + String(s).slice(0, 4) : ''; }
 
+// Versão que o Apps Script PRECISA ter. Se o servidor publicado for mais antigo, as telas novas dão "Ação inválida".
+const PM_BUILD_ESPERADO = 'v27.1';
+
 // ── Página ──────────────────────────────────────────────────────────────────
 async function pmPlanosAbrir_(forcar) {
   const corpo = document.getElementById('pm-corpo');
@@ -178,7 +181,8 @@ function pmRender_() {
   const comPlano = maqs.filter(m => idx.porMaq[m.id]).length;
   const aguardando = idx.modelos.reduce((s, m) => s + m.rev, 0), rascunhos = idx.modelos.reduce((s, m) => s + m.rasc, 0);
   const aba = (id, lbl) => `<button class="btn btn-sm ${PM.aba === id ? 'btn-p' : 'btn-gh'}" onclick="pmAba_('${id}')">${lbl}</button>`;
-  corpo.innerHTML = `
+  const aviso = (PM.dados && PM.dados.build === PM_BUILD_ESPERADO) ? '' : `<div class="card" style="margin-bottom:14px;border:2px solid var(--red)"><b style="color:var(--red)">⚠ Servidor desatualizado</b><div style="font-size:14px;margin-top:4px">O Apps Script publicado é a versão <b>${_esc((PM.dados && PM.dados.build) || 'anterior à v27')}</b> e esta tela espera a <b>${PM_BUILD_ESPERADO}</b>. Cole o Code.gs novo e publique: Implantar → Gerenciar implantações → lápis → Versão: <b>Nova versão</b> → Implantar. Até lá, renomear, vincular e indicadores não funcionam.</div></div>`;
+  corpo.innerHTML = aviso + `
     <div class="card" style="margin-bottom:14px">
       <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:15px">
         <div><strong>${comPlano}</strong> de ${maqs.length} ativos com plano${nOc ? ` <span style="color:var(--txt3);font-size:13px">(${nOc} oculto(s))</span>` : ''}</div>
