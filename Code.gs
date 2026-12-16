@@ -3377,12 +3377,12 @@ function pmAdminPreview(sess, d) {
   }
   var tk = Utilities.getUuid().replace(/-/g, '');
   CacheService.getScriptCache().put('pmadm_' + tk, JSON.stringify({ acao: acao, modelo: modelo, novo: info.novo || '', c: info.contagem || {}, login: sess.login }), 300);
-  info.token = tk;
+  info.confirma = tk; // NÃO chamar de 'token': o apiPost do front sobrescreve 'token' com o da sessão
   return info;
 }
 
 function pmAdminExecutar(sess, d) {
-  var acao = String(d && d.acao || ''), tk = String(d && d.token || '');
+  var acao = String(d && d.acao || ''), tk = String(d && d.confirma || '');
   if (!own_(PM_FRASES_, acao) || !/^[0-9a-f]{32}$/.test(tk)) return vErro_('Pedido inválido. Abra a prévia de novo.');
   var cache = CacheService.getScriptCache(), raw = cache.get('pmadm_' + tk);
   if (!raw) return vErro_('A confirmação expirou (5 min). Abra a prévia de novo.');
@@ -3753,7 +3753,7 @@ function pmImportarApp(sess, d) {
 // ═════════════════════════════════════════════════════════════════
 // v27 — Gestão: renomear modelo, vínculo ativo→modelo (com planos), capacidade × carga e indicadores
 // ═════════════════════════════════════════════════════════════════
-var PM_BUILD = 'v27.1'; // o front compara com PM_BUILD_ESPERADO (planos-pm.js) e avisa se o Apps Script publicado estiver desatualizado
+var PM_BUILD = 'v27.2'; // o front compara com PM_BUILD_ESPERADO (planos-pm.js) e avisa se o Apps Script publicado estiver desatualizado
 var PM_ALVOS_MODELO = [['modelosItens', 'Modelo'], ['planosPM', 'Modelo'], ['execItens', 'Modelo'], ['maquinas', 'ModeloPadrao']];
 var PM_CAP_PADRAO = 6, PM_CARGA_SEMANAS = 16, PM_VINC_MAX = 500;
 
