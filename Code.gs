@@ -2827,7 +2827,7 @@ function pmPlanosTela_(sess) {
              Obs_PCM: r.Obs_PCM === undefined || r.Obs_PCM === null ? '' : String(r.Obs_PCM).trim(),
              Seguranca_EPI: r.Seguranca_EPI === undefined || r.Seguranca_EPI === null ? '' : String(r.Seguranca_EPI).trim() };
   });
-  return { ok: true, hoje: pmHoje_(), planos: planos, itens: itens, ocultos: pmOcultosLer_(), liberado: pmLiberado_(), superAdmin: pmEhSuper_(sess) };
+  return { ok: true, build: PM_BUILD, hoje: pmHoje_(), planos: planos, itens: itens, ocultos: pmOcultosLer_(), liberado: pmLiberado_(), superAdmin: pmEhSuper_(sess) };
 }
 
 // ── Checklist do PM (3c) ─────────────────────────────────────────────────────
@@ -3753,6 +3753,7 @@ function pmImportarApp(sess, d) {
 // ═════════════════════════════════════════════════════════════════
 // v27 — Gestão: renomear modelo, vínculo ativo→modelo (com planos), capacidade × carga e indicadores
 // ═════════════════════════════════════════════════════════════════
+var PM_BUILD = 'v27.1'; // o front compara com PM_BUILD_ESPERADO (planos-pm.js) e avisa se o Apps Script publicado estiver desatualizado
 var PM_ALVOS_MODELO = [['modelosItens', 'Modelo'], ['planosPM', 'Modelo'], ['execItens', 'Modelo'], ['maquinas', 'ModeloPadrao']];
 var PM_CAP_PADRAO = 6, PM_CARGA_SEMANAS = 16, PM_VINC_MAX = 500;
 
@@ -3813,21 +3814,24 @@ function pmRenomearAplicar_(de, novo, esperado) {
 
 // ── Vínculo ativo → modelo ──
 // Puro. linhas = [{linha, id, modelo}]; modo 'menor' = a 1ª O.S. é só a menor frequência; 'completa' = todas na mesma data.
-function pmVinculoCalc_(linhas, maquinas, planos, itens, opts, agora) {
+function pmVinculoCalc_(linhas, maquinas, planos, itens, opts, agora, ocultos) {
+  ocultos = ocultos || {};
   var maqPor = {}; maquinas.forEach(function(m) { maqPor[String(m.ID_Maquina).trim()] = m; });
   var nomes = pmNomesModelos_(itens, []), porModelo = {};
   nomes.forEach(function(n) { porModelo[pmChaveModelo_(n)] = n; });
-  var erros = [], pulados = [], validos = [], vistos = {}, semModelo = 0;
+  var erros = [], pulados = [], validos = [], vistos = {}, semModelo = 0, foraEscopo = [];
   linhas.forEach(function(x) {
     var mod = pmTxt_(x.modelo), id = pmTxt_(x.id);
     if (!id) return;
-    if (!mod || mod === '—' || pmChaveModelo_(mod) === 'sem modelo') { semModelo++; return; }
+    if (mod === '—' || mod === '-') { if (own_(maqPor, id) && foraEscopo.indexOf(id) < 0) foraEscopo.push(id); semModelo++; return; }
+    if (!mod || pmChaveModelo_(mod) === 'sem modelo') { semModelo++; return; }
     function erro(m) { erros.push({ linha: x.linha, id: id, motivo: m }); }
     if (own_(vistos, id)) return erro('ativo repetido na planilha');
     vistos[id] = 1;
     var m = own_(maqPor, id) ? maqPor[id] : null;
     if (!m) return erro('ativo não existe');
     if (!ativoSim_(m.Ativo)) return erro('ativo inativo');
+    if (own_(ocultos, id)) { pulados.push({ id: id, motivo: 'ativo oculto das preventivas (não alterado)' }); return; }
     var k = pmChaveModelo_(mod);
     if (!own_(porModelo, k)) return erro('modelo sem itens cadastrados: ' + mod);
     if (Object.keys(pmPlanoAtivoDe_(planos, id)).length) { pulados.push({ id: id, motivo: 'já tem plano (não alterado)' }); return; }
@@ -3854,7 +3858,7 @@ function pmVinculoCalc_(linhas, maquinas, planos, itens, opts, agora) {
       if (amostra.length < 8) amostra.push(v.maq.Nome + ' — ' + v.freqs.join('') + ' a partir de ' + base);
     });
   }
-  return { validos: validos, ops: ops, comPlano: k2, semFreq: semFreq, semModelo: semModelo, erros: erros, pulados: pulados, amostra: amostra, ultima: ultima };
+  return { validos: validos, foraEscopo: foraEscopo, ops: ops, comPlano: k2, semFreq: semFreq, semModelo: semModelo, erros: erros, pulados: pulados, amostra: amostra, ultima: ultima };
 }
 
 function pmVinculoLer_(id, aba) {
@@ -3882,11 +3886,11 @@ function pmImportarVinculo(sess, d) {
   catch (e) { return vErro_('Não consegui ler a planilha: ' + String(e && e.message ? e.message : e) + '.'); }
   var opts = { inicio: inicio, porDia: porDia, criarPlanos: criar, modo: d.modo === 'completa' ? 'completa' : 'menor' };
   function resumo(r) {
-    return { vincular: r.validos.length, comPlano: r.comPlano, planos: r.ops.filter(function(o) { return o.tipo === 'novo'; }).length,
+    return { vincular: r.validos.length, foraEscopo: r.foraEscopo.length, comPlano: r.comPlano, planos: r.ops.filter(function(o) { return o.tipo === 'novo'; }).length,
              semFreq: r.semFreq, semModelo: r.semModelo, erros: r.erros.slice(0, 60), pulados: r.pulados.slice(0, 60), amostra: r.amostra, ultima: r.ultima };
   }
   if (d.real !== true) {
-    var p = pmVinculoCalc_(linhas, sheetToObjects(getSheet('maquinas')), sheetToObjects(getSheet('planosPM')), sheetToObjects(getSheet('modelosItens')), opts, agoraTxt_());
+    var p = pmVinculoCalc_(linhas, sheetToObjects(getSheet('maquinas')), sheetToObjects(getSheet('planosPM')), sheetToObjects(getSheet('modelosItens')), opts, agoraTxt_(), pmOcultosLer_());
     return { ok: true, previa: true, resumo: resumo(p) };
   }
   var res = comLock(function() {
@@ -3895,15 +3899,21 @@ function pmImportarVinculo(sess, d) {
     var shM = getSheet('maquinas'), dm = shM.getDataRange().getValues(), iI = dm[0].indexOf('ID_Maquina'), iMp = dm[0].indexOf('ModeloPadrao');
     if (iI < 0 || iMp < 0) return vErro_('A aba Maquinas precisa das colunas ID_Maquina e ModeloPadrao.');
     var dadosP = shP.getDataRange().getValues();
-    var r = pmVinculoCalc_(linhas, sheetToObjects(shM), pmLinhas_(dadosP), sheetToObjects(getSheet('modelosItens')), opts, agoraTxt_());
+    var r = pmVinculoCalc_(linhas, sheetToObjects(shM), pmLinhas_(dadosP), sheetToObjects(getSheet('modelosItens')), opts, agoraTxt_(), pmOcultosLer_());
     var rs = resumo(r);
     if (!d.esperado || rs.vincular !== d.esperado.vincular || rs.planos !== d.esperado.planos) return vErro_('Os dados mudaram desde a prévia. Nada foi gravado.');
-    if (!r.validos.length) return vErro_('Nada para vincular.');
+    if (!r.validos.length && !(d.ocultarForaEscopo === true && r.foraEscopo.length)) return vErro_('Nada para vincular.');
     pmAplicarOpsPlanos_(shP, cP.h, dadosP, r.ops);
     var porId = {}; r.validos.forEach(function(v) { porId[v.id] = v.modelo; });
     var col = dm.slice(1).map(function(l) { var k = String(l[iI]).trim(); return [own_(porId, k) ? porId[k] : l[iMp]]; });
     if (col.length) shM.getRange(2, iMp + 1, col.length, 1).setValues(col);
-    return { ok: true, previa: false, resumo: rs };
+    var ocultados = 0;
+    if (d.ocultarForaEscopo === true && r.foraEscopo.length) {
+      var oc = pmOcultarCalc_(pmOcultosLer_(), { ids: r.foraEscopo, ocultar: true, motivo: 'fora do escopo (vínculo)' }, sheetToObjects(shM), pmLinhas_(shP.getDataRange().getValues()), sess ? sess.nome : '', agoraTxt_());
+      if (oc.ok) { pmCfgSet_('PM_ATIVOS_OCULTOS', JSON.stringify(oc.ocultos), 'Ativos ocultos das telas de preventiva (JSON)'); ocultados = oc.alterados; }
+    }
+    rs.ocultados = ocultados;
+    return { ok: true, previa: false, resumo: rs, vinculos: porId };
   });
   logGravacao(sess ? sess.nome : '', 'pmImportarVinculo', 'maquinas', '', res.ok ? 'sucesso' : 'falha', res.error || (res.resumo.vincular + ' ativos, ' + res.resumo.planos + ' planos'));
   return res;
