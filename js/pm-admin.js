@@ -122,7 +122,8 @@ async function pmaPedir_(acao, modelo, novo) {
 function pmaFraseOk_() { var e = document.getElementById('pma-frase'), b = document.getElementById('pma-ok'); if (e && b) b.disabled = e.value.trim() !== PM.adm.frase; }
 async function pmaConfirmar_() {
   var a = PM.adm; if (!a) return;
-  var e = document.getElementById('pma-frase'); if (!e || e.value.trim() !== a.frase) return;
+  var e = document.getElementById('pma-frase'); if (!e) return;
+  if (e.value.trim() !== a.frase) { pmToast_('Digite exatamente: ' + a.frase, 'war', 5000); return; }
   var r = await pmChamar_({ action: 'pmAdminExecutar', acao: a.acao, modelo: a.modelo, confirma: a.confirma, frase: e.value.trim() });
   if (!r || !r.ok) { if (r && r.estado) pmaLiberacaoHtml_(r.estado); return; }
   pmFechar_('m-pma-conf'); PM.adm = null;

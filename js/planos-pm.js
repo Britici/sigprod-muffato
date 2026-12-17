@@ -148,7 +148,8 @@ async function pmRecarregar_() {
 
 function pmModal_(id, titulo, html, largura) {
   let el = document.getElementById(id);
-  if (!el) { el = document.createElement('div'); el.className = 'mb'; el.id = id; document.body.appendChild(el); }
+  if (!el) { el = document.createElement('div'); el.className = 'mb'; el.id = id; }
+  document.body.appendChild(el); // sempre por último no DOM = na frente (todos os .mb têm o mesmo z-index)
   el.innerHTML = `<div class="modal" style="max-width:${largura || 560}px">
     <div class="mhd"><div class="mtit">${titulo}</div><button class="mcl" onclick="pmFechar_('${id}')">×</button></div>${html}</div>`;
   el.classList.add('on');
