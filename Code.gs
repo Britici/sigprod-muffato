@@ -761,6 +761,9 @@ function doPost(e) {
       case 'pmImportarApp':
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM importa modelos.'), sess);
         return resp_(pmImportarApp(sess, d), sess);
+      case 'pmRenomearAtivo':
+        if (!pode_(sess, [P_ADM])) return resp_(negar_('Só a Administração corrige o nome no histórico.'), sess);
+        return resp_(pmRenomearAtivo(sess, d), sess);
       case 'pmImportarVinculo':
         if (!pmPodeMontar_(sess)) return resp_(negar_('Só a Administração ou o PCM vincula ativos.'), sess);
         return resp_(pmImportarVinculo(sess, d), sess);
@@ -3569,11 +3572,11 @@ function pmImportarCalc_(fonte, existentes, opts) {
     validas.push({ linha: linha, id: id, modelo: modelo, obj: { ID_Item: id, Modelo: modelo, Disciplina: disc, Ordem: ordem, Descricao: desc, Ativo: ativo, Freq: freqTxt }, origem: origem, sis: sisImp, obsN: obsImp, segN: segImp });
   });
 
-  // Duplicados dentro do mesmo modelo + disciplina (só linhas válidas, não APAGAR).
+  // Duplicados dentro do mesmo modelo + disciplina + sistema (só linhas válidas, não APAGAR).
   var grupos = {}, descartadas = {};
   validas.forEach(function(x) {
     if (x.apagar) return;
-    var g = x.modelo + '|' + x.obj.Disciplina, k = pmChaveTexto_(x.obj.Descricao), lista = (grupos[g] = grupos[g] || []);
+    var g = x.modelo + '|' + x.obj.Disciplina + '|' + pmChaveTexto_(x.sis || ''), k = pmChaveTexto_(x.obj.Descricao), lista = (grupos[g] = grupos[g] || []);
     for (var i = 0; i < lista.length; i++) {
       var o = lista[i];
       if (o.k === k) {
@@ -3808,6 +3811,64 @@ function pmRenomearAplicar_(de, novo, esperado) {
       a.sh.getRange(2, a.col + 1, coluna.length, 1).setValues(coluna);
     });
     return { ok: true, de: de, novo: chk.novo, contagem: chk.contagem };
+  });
+}
+
+// ── Renomear ativo: corrige o nome já gravado no histórico ──
+// [chave da aba, coluna do nome, coluna da sala, coluna que recebe a observação]
+var PM_ALVOS_ATIVO = [['ordens', 'Maquina', 'Sala', 'Acao_Executada'], ['planejadas', 'Maquina', 'Sala', 'Descricao_Planejada'],
+  ['solicitacoes', 'Maquina', 'Sala', 'Descricao'], ['racs', 'Equipamento', 'Sala', ''], ['compras', 'Maquina', 'Sala', ''],
+  ['planosPM', 'Maquina', '', '']];
+
+function pmChaveAtivo_(v) { return String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim().toUpperCase(); }
+
+// Planos casam pelo ID do ativo; as demais abas, por sala + nome antigo.
+function pmAtivoAlvos_(id, antigo, sala) {
+  var kn = pmChaveAtivo_(antigo), ks = pmChaveAtivo_(sala), out = [];
+  PM_ALVOS_ATIVO.forEach(function(a) {
+    var sh = getSheet(a[0]), dados = sh.getDataRange().getValues(), h = dados[0] || [];
+    var iN = h.indexOf(a[1]), iS = a[2] ? h.indexOf(a[2]) : h.indexOf('ID_Maquina'), iO = a[3] ? h.indexOf(a[3]) : -1;
+    if (iN < 0 || iS < 0 || (a[3] && iO < 0)) throw new Error('faltam colunas na aba ' + SHEET_NAMES[a[0]]);
+    var linhas = [];
+    for (var r = 1; r < dados.length; r++) {
+      var confere = a[2] ? pmChaveAtivo_(dados[r][iS]) === ks : String(dados[r][iS]).trim() === id;
+      if (confere && pmChaveAtivo_(dados[r][iN]) === kn) linhas.push(r);
+    }
+    out.push({ aba: a[0], sh: sh, iN: iN, iO: iO, dados: dados, linhas: linhas });
+  });
+  return out;
+}
+
+// POST {id, nomeAntigo, salaAntiga?, real?, esperado?}. O nome novo é o que já está gravado em Maquinas.
+function pmRenomearAtivo(sess, d) {
+  return comLock(function() {
+    var id = pmTxt_(d.id), antigo = pmTxt_(d.nomeAntigo);
+    var maquinas = sheetToObjects(getSheet('maquinas')), m = null;
+    maquinas.forEach(function(x) { if (String(x.ID_Maquina).trim() === id) m = x; });
+    if (!m) return vErro_('Ativo não encontrado: ' + id);
+    var novo = String(m.Nome).trim(), sala = pmTxt_(d.salaAntiga) || String(m.Sala).trim();
+    if (!antigo) return vErro_('Informe o nome antigo.');
+    if (pmChaveAtivo_(antigo) === pmChaveAtivo_(novo)) return vErro_('O nome antigo é igual ao atual.');
+    // Se outro ativo usa o nome "antigo" nesta sala, o histórico é dele.
+    if (maquinas.some(function(x) { return x !== m && pmChaveAtivo_(x.Sala) === pmChaveAtivo_(sala) && pmChaveAtivo_(x.Nome) === pmChaveAtivo_(antigo); }))
+      return vErro_('Outro ativo desta sala usa o nome "' + antigo + '". Nada foi alterado.');
+    var alvos;
+    try { alvos = pmAtivoAlvos_(id, antigo, sala); } catch (e) { return vErro_(String(e.message || e)); }
+    var cont = {}, total = 0;
+    alvos.forEach(function(a) { cont[a.aba] = a.linhas.length; total += a.linhas.length; });
+    if (d.real !== true) return { ok: true, previa: true, novo: novo, total: total, contagem: cont };
+    if (Number(d.esperado) !== total) return vErro_('Os dados mudaram desde a prévia. Nada foi alterado.');
+    var nota = '[Ativo renomeado: ' + antigo + ' → ' + novo + ' em ' + Utilities.formatDate(new Date(), PM_TZ, 'dd/MM/yyyy') + ']';
+    alvos.forEach(function(a) {
+      a.linhas.forEach(function(r) {
+        a.sh.getRange(r + 1, a.iN + 1).setValue(novo);
+        if (a.iO < 0) return;
+        var txt = String(a.dados[r][a.iO] || '').trim();
+        a.sh.getRange(r + 1, a.iO + 1).setValue(txt ? txt + ' ' + nota : nota);
+      });
+    });
+    logGravacao(sess ? sess.nome : 'app', 'pmRenomearAtivo', 'maquinas', id, 'sucesso', antigo + ' → ' + novo + ' (' + total + ')');
+    return { ok: true, previa: false, novo: novo, total: total, contagem: cont };
   });
 }
 
