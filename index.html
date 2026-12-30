@@ -5,8 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,user-scalable=yes">
 <title>SIGMAN · Muffato Foods</title>
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600;700;800&family=Barlow+Condensed:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/sigman.css">
+  <link rel="stylesheet" href="css/sigman.css?v=202612301100">
 </head>
 <body>
 
@@ -792,12 +791,12 @@
   <script src="js/helpers.js?v=202610151700"></script>
   <script src="js/modais-helpers.js?v=202608261950"></script>
   <script src="js/utils-offline.js?v=202610171700"></script>
-  <script src="js/dashboard.js?v=202611211000"></script>
+  <script src="js/dashboard.js?v=202612301100"></script>
   <script src="js/os-planejadas.js?v=202612131200"></script>
   <script src="js/os-executadas.js?v=202608261950"></script>
   <script src="js/abertura-os.js?v=202610231800"></script>
   <script src="js/inspecao.js?v=202611211000"></script>
-  <script src="js/ativos.js?v=202612162100"></script>
+  <script src="js/ativos.js?v=202612301100"></script>
   <script src="js/usuarios.js?v=202608261950"></script>
   <script src="js/planos-pm.js?v=202612162230"></script>
   <script src="js/pm-admin.js?v=202612162130"></script>
@@ -1503,9 +1502,10 @@ function irParaCard(pageId) {
       if (n.sub) { const s = n.sub.find(x => x.id === pageId); if (s) { requiredId = n.id; subEntry = s; break; } }
     }
   }
-  if (subEntry && subEntry.admin && CU.tipo !== 'administracao') return;
-  if (subEntry ? !podeSub_(subEntry.id) : !podeMenu_(requiredId)) return; // sem permissão, clique não faz nada
+  if (subEntry && subEntry.admin && CU.tipo !== 'administracao') return false;
+  if (subEntry ? !podeSub_(subEntry.id) : !podeMenu_(requiredId)) return false; // sem permissão, clique não faz nada
   showPage(pageId);
+  return true;
 }
 
 // Clique no ícone de alerta do dashboard: leva para O.S. Planejadas já na
