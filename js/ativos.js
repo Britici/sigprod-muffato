@@ -213,6 +213,33 @@ function delMaq(i) {
   if(m)apiDelete('maquinas',m.id,'ID_Maquina');
 }
 
+function atChaveNome_(s) { return String(s || '').replace(/\s+/g, ' ').trim().toUpperCase(); }
+
+// Mostra quantos registros usam o nome antigo, pede confirmação e corrige no servidor.
+async function atRenomearHistorico_(id, antigo, salaAntiga) {
+  const pedido = { action: 'pmRenomearAtivo', id, nomeAntigo: antigo, salaAntiga: salaAntiga || '' };
+  const p = await apiPost({ ...pedido, real: false }, true);
+  if (!p || !p.ok) { showToast('Histórico não corrigido: ' + ((p && p.error) || 'sem conexão'), 'er', 8000); return; }
+  if (!p.total) { showToast('Nenhum registro com o nome antigo nesta sala.', 'war', 6000); return; }
+  const c = p.contagem;
+  if (!confirm('Trocar "' + antigo + '" por "' + p.novo + '" no histórico?\n\n' +
+    'O.S. executadas: ' + c.ordens + '\nPlanejadas: ' + c.planejadas + '\nSolicitações: ' + c.solicitacoes +
+    '\nRAC: ' + c.racs + '\nCompras: ' + c.compras + '\nPlanos: ' + c.planosPM +
+    '\n\nAs O.S. recebem a observação "Ativo renomeado". Não há desfazer.')) return;
+  const r = await apiPost({ ...pedido, real: true, esperado: p.total }, true);
+  if (!r || !r.ok) { showToast('Histórico não corrigido: ' + ((r && r.error) || 'sem conexão. Confira antes de repetir.'), 'er', 8000); return; }
+  showToast(r.total + ' registro(s) corrigido(s).', 'ok', 6000);
+  await apiLoadAll(true);
+  renderAtivos();
+}
+
+function atPedirNomeAntigo_(id) {
+  const antigo = prompt('Nome ANTIGO do ativo, exatamente como aparece nas O.S.:');
+  if (!antigo || !antigo.trim()) return;
+  closeM('m-edit');
+  atRenomearHistorico_(id, antigo.trim(), '');
+}
+
 // Editar sala/máquina
 function openEdit(type,idx) {
   _editType=type;_editIdx=idx;
@@ -247,8 +274,9 @@ function openEdit(type,idx) {
         </select>
       </div>
       <div class="fg"><label>Modelo de Manutenção Padrão</label>
-        <select id="me-mp">${['<option value="">Nenhum</option>'].concat((PREV_MODELOS_CACHE||[]).map(n=>`<option value="${_esc(n)}"${n===m.modeloPadrao?' selected':''}>${_esc(n)}</option>`)).join('')}</select>
-      </div>`;
+        <select id="me-mp">${['<option value="">Nenhum</option>'].concat([...new Set([...(PREV_MODELOS_CACHE||[]), m.modeloPadrao].filter(Boolean))].map(n=>`<option value="${_esc(n)}"${n===m.modeloPadrao?' selected':''}>${_esc(n)}</option>`)).join('')}</select>
+      </div>
+      ${CU && CU.tipo === 'administracao' ? `<button type="button" class="btn btn-sm btn-gh" onclick="atPedirNomeAntigo_('${_escAttr(m.id)}')">Corrigir nome antigo no histórico</button>` : ''}`;
   } else if(type==='plan') {
     // editarPlan já preenche me-b antes de abrir
   }
@@ -269,8 +297,10 @@ function salvarEdit() {
     db.maquinas[_editIdx]=nv;
     db.maquinas.sort((a,b)=>(a.sala+a.nome).localeCompare(b.sala+b.nome));
     saveDB();populateAll();renderAtivos();closeM('m-edit');
+    const renomeou = atChaveNome_(old.nome) !== atChaveNome_(nv.nome);
     apiUpdate('maquinas',old.id,'ID_Maquina',{Sala:nv.sala,Nome:nv.nome,Tag:nv.tag,
-    Criticidade:nv.criticidade,Periodicidade_Preventiva:nv.periodicidade,ModeloPadrao:nv.modeloPadrao});
+    Criticidade:nv.criticidade,Periodicidade_Preventiva:nv.periodicidade,ModeloPadrao:nv.modeloPadrao})
+      .then(r => { if (renomeou && r && r.ok) atRenomearHistorico_(old.id, old.nome, old.sala); });
   } else if(_editType==='plan') {
     const p = db.planejadas.find(x => x.numero === _editIdx);
     if (!p) return;

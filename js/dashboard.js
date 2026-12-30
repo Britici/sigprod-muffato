@@ -8,6 +8,35 @@
 // demanda aqui, igual o módulo de Compras faz. null = ainda não carregou.
 let _comprasCache = null;
 
+// Período mostrado no dashboard (os atalhos filtram O.S. Executadas com as mesmas datas).
+let _dashIni = '', _dashFim = '';
+
+function _dashSetData_(id, iso) {
+  const h = document.getElementById(id), d = document.getElementById(id + '_disp');
+  if (h) h.value = iso;
+  if (d) d.value = iso ? iso.split('-').reverse().join('/') : '';
+}
+
+// Atalhos dos cards. irParaCard devolve false quando o usuário não tem permissão.
+function dashAtalho(destino) {
+  if (destino === 'abertura' || destino === 'inspecao') { irParaCard(destino); return; }
+  if (destino === 'corretivas') {
+    if (!irParaCard('executadas')) return;
+    ['fe-tx', 'fe-sl', 'fe-mn'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    document.getElementById('fe-tp').value = 'Corretiva';
+    _dashSetData_('fe-dt-ini', _dashIni);
+    _dashSetData_('fe-dt-fim', _dashFim);
+    renderExec();
+    return;
+  }
+  if (!irParaCard('planejadas')) return;
+  // Filtros antigos da tela esconderiam itens: limpa antes de trocar de aba.
+  ['fp-tx', 'fp-sl'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  _dashSetData_('fp-dt-ini', '');
+  _dashSetData_('fp-dt-fim', '');
+  setPlanAba(destino); // 'preventivas' | 'outras' | 'solicitacoes'
+}
+
 async function _refreshComprasCache() {
   const d = await apiGet({ action: 'readCompras' });
   _comprasCache = (d && d.data) || [];
@@ -36,7 +65,7 @@ function renderDash() {
   if (per === 'dia') {
     startDate = t;
   } else if (per === 'semana') {
-    const d = new Date(); d.setDate(d.getDate()-7);
+    const d = new Date(t + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate()-7);
     startDate = d.toISOString().slice(0,10);
   } else if (per === 'ano') {
     startDate = t.slice(0,4) + '-01-01';
@@ -51,6 +80,7 @@ function renderDash() {
   if (per === 'custom') {
     endDate = document.getElementById('dash-dt-fim')?.value || t;
   }
+  _dashIni = startDate; _dashFim = endDate;
   const ordPer  = db.ordens.filter(o => o.data && o.data >= startDate && o.data <= endDate);
   const ordCorr = ordPer.filter(o => o.tipo === 'Corretiva');
   const cor     = ordCorr.length;
@@ -150,7 +180,7 @@ function renderDash() {
     // Banner de alertas
   const banner = document.getElementById('dash-banner');
   if (banner) {
-    const amanhaDt = new Date(); amanhaDt.setDate(amanhaDt.getDate()+1);
+    const amanhaDt = new Date(t + 'T12:00:00Z'); amanhaDt.setUTCDate(amanhaDt.getUTCDate()+1);
     const amanha = amanhaDt.toISOString().slice(0,10);
     const venceHoje = db.planejadas.filter(p => p.prazo === t && p.status !== 'Concluída');
     const venceAmanha = db.planejadas.filter(p => p.prazo === amanha && p.status !== 'Concluída');
@@ -192,7 +222,7 @@ function renderDash() {
         <button class=\"btn btn-sm btn-gh\" onclick=\"goToPage('salas-status')\" style=\"margin-top:4px;width:100%\">Ver Detalhes →</button>
         <div style="position:absolute;bottom:0;left:0;right:0;height:3px;background:${corColor};opacity:.5\"></div>
       </div>
-      <div class="sc-card c-go" onclick="irParaCard('executadas')" style="cursor:pointer">
+      <div class="sc-card c-go" onclick="dashAtalho('abertura')" style="cursor:pointer">
         <div class="sc-lbl">OS Hoje</div>
         <div class="sc-val">${hj}</div>
         <div style="font-size:11px;color:var(--txt3);margin-top:4px">Período: ${total}</div>
@@ -217,27 +247,27 @@ function renderDash() {
       <div class="sc-val">${_esc(racDevemAbrir.length)}</div>
       <div style="font-size:11px;color:var(--txt3);margin-top:4px">${_esc(racNaoAbertas.length)} não abertas</div>
     </div>
-    <div class="sc-card c-r">
+    <div class="sc-card c-r" onclick="dashAtalho('preventivas')" style="cursor:pointer">
       <div class="sc-lbl">Preventivas</div>
       <div class="sc-val">${prev}</div>
       <div style="font-size:11px;color:var(--txt3);margin-top:4px">${total ? Math.round(prev/total*100) : 0}% do total</div>
     </div>
-    <div class="sc-card c-r">
+    <div class="sc-card c-r" onclick="dashAtalho('corretivas')" style="cursor:pointer">
       <div class="sc-lbl">Corretivas</div>
       <div class="sc-val">${cor}</div>
       <div style="font-size:11px;color:var(--txt3);margin-top:4px">${total ? Math.round(cor/total*100) : 0}% do total</div>
     </div>
-    <div class="sc-card c-r">
+    <div class="sc-card c-r" onclick="dashAtalho('outras')" style="cursor:pointer">
       <div class="sc-lbl">Melhoria</div>
       <div class="sc-val">${melh}</div>
       <div style="font-size:11px;color:var(--txt3);margin-top:4px">${total ? Math.round(melh/total*100) : 0}% do total</div>
     </div>
-    <div class="sc-card c-r">
+    <div class="sc-card c-r" onclick="dashAtalho('inspecao')" style="cursor:pointer">
       <div class="sc-lbl">Inspeção</div>
       <div class="sc-val">${inspe}</div>
       <div style="font-size:11px;color:var(--txt3);margin-top:4px">${total ? Math.round(inspe/total*100) : 0}% do total</div>
     </div>
-    <div class="sc-card c-r">
+    <div class="sc-card c-r" onclick="dashAtalho('solicitacoes')" style="cursor:pointer">
       <div class="sc-lbl">Preditiva</div>
       <div class="sc-val">${predi}</div>
       <div style="font-size:11px;color:var(--txt3);margin-top:4px">${total ? Math.round(predi/total*100) : 0}% do total</div>
@@ -393,7 +423,7 @@ async function exportDashPDF() {
   if (per === 'dia') {
     perLbl = 'Hoje'; startDate = t; endDate = t;
   } else if (per === 'semana') {
-    const d=new Date(); d.setDate(d.getDate()-7);
+    const d=new Date(t+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()-7);
     perLbl = 'Últimos 7 dias'; startDate = d.toISOString().slice(0,10); endDate = t;
   } else if (per === 'ano') {
     perLbl = 'Este Ano'; startDate = t.slice(0,4)+'-01-01'; endDate = t;
@@ -587,15 +617,16 @@ function renderGauge(containerId, value, meta) {
     const large = (e - s) > 180 ? 1 : 0;
     return `M ${sp.x.toFixed(2)} ${sp.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${ep.x.toFixed(2)} ${ep.y.toFixed(2)}`;
   }
-  const valDeg = 180 + (pct / 100) * 180;
-  const metaDeg = 180 + (meta / 100) * 180;
+  // 0° = topo: o semicírculo superior vai de 270° (esquerda) a 450° (direita).
+  const valDeg = 270 + (pct / 100) * 180;
+  const metaDeg = 270 + (meta / 100) * 180;
   const mp = polarXY(metaDeg);
   cont.innerHTML = `
     <div style="display:flex;align-items:center;gap:18px;padding:10px 4px">
       <div style="flex-shrink:0">
         <svg width="104" height="62" viewBox="0 0 104 62" style="overflow:visible">
-          <path d="${arcPath(180,360)}" fill="none" stroke="var(--surf3)" stroke-width="${sw}" stroke-linecap="round"/>
-          <path d="${arcPath(180, valDeg < 180.1 ? 180.1 : valDeg)}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"/>
+          <path d="${arcPath(270,450)}" fill="none" stroke="var(--surf3)" stroke-width="${sw}" stroke-linecap="round"/>
+          <path d="${arcPath(270, valDeg < 270.1 ? 270.1 : valDeg)}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"/>
           <circle cx="${mp.x.toFixed(2)}" cy="${mp.y.toFixed(2)}" r="4" fill="#f59e0b" stroke="var(--bg)" stroke-width="2"/>
           <text x="${cx}" y="${cy-6}" text-anchor="middle" font-size="19" font-weight="800" fill="${color}" font-family="Barlow Condensed,sans-serif">${value}%</text>
           <text x="${cx}" y="${cy+8}" text-anchor="middle" font-size="8" fill="var(--txt3)" font-family="Barlow,sans-serif">0% ←——→ 100%</text>
